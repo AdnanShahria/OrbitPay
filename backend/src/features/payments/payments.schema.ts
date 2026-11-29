@@ -75,6 +75,7 @@ export const createPaymentIntentSchema = z.object({
     .optional(),
   display: paymentDisplaySchema.optional(),
   actions: z.array(paymentActionSchema).max(8).optional(),
+  allowedProviders: z.array(z.enum(MFS_PROVIDERS)).min(1).optional(),
   metadata: z.record(z.unknown()).optional(),
 });
 

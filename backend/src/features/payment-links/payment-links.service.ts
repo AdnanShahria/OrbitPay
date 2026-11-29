@@ -3,9 +3,11 @@ import type { AppDb } from '../../db/client';
 import {
   merchants,
   merchantProjects,
+  MFS_PROVIDERS,
   paymentLinks,
   type MerchantProjectRecord,
   type MerchantRecord,
+  type MfsProvider,
   type PaymentLinkRecord,
 } from '../../db/schema';
 import { generateSecureToken } from '../../shared/crypto';
@@ -34,6 +36,29 @@ import type {
   UpdatePaymentLinkInput,
 } from './payment-links.schema';
 
+function extractEnabledMethods(metadata: Record<string, unknown> | null): MfsProvider[] | null {
+  if (!metadata || !Array.isArray(metadata.enabledMethods)) {
+    return null;
+  }
+  const validSet = new Set<string>(MFS_PROVIDERS);
+  const filtered = Array.from(
+    new Set(
+      metadata.enabledMethods.filter(
+        (m): m is MfsProvider => typeof m === 'string' && validSet.has(m)
+      )
+    )
+  );
+  return filtered.length > 0 ? filtered : null;
+}
+
+function parseLinkMetadata(metadataJson: string | null): Record<string, unknown> | null {
+  try {
+    return metadataJson ? (JSON.parse(metadataJson) as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 function formatLinkView(
   link: PaymentLinkRecord,
   storeName: string,
@@ -41,12 +66,8 @@ function formatLinkView(
   origin = 'https://payment.orbitsaas.cloud',
   project?: { id: string; name: string; slug: string } | null
 ) {
-  let metadata: Record<string, unknown> | null = null;
-  try {
-    metadata = link.metadataJson ? JSON.parse(link.metadataJson) : null;
-  } catch {
-    metadata = null;
-  }
+  const metadata = parseLinkMetadata(link.metadataJson);
+  const enabledMethods = extractEnabledMethods(metadata);
 
   const cleanOrigin = origin.replace(/\/+$/, '');
   const sharePath = `/${merchantSlug}/${link.slug}`;
@@ -76,6 +97,7 @@ function formatLinkView(
       link.slug
     ),
     actions: parseActionsList(link.actionsJson),
+    enabledMethods,
     metadata,
     returnUrl: link.returnUrl,
     cancelUrl: link.cancelUrl,
@@ -206,7 +228,13 @@ export async function createPaymentLink(
           subtitle: input.description,
         }),
     actionsJson: input.actions ? JSON.stringify(input.actions) : null,
-    metadataJson: input.metadata ? JSON.stringify(input.metadata) : null,
+    metadataJson: (() => {
+      const baseMeta: Record<string, unknown> = input.metadata ? { ...input.metadata } : {};
+      if (input.enabledMethods && input.enabledMethods.length > 0) {
+        baseMeta.enabledMethods = Array.from(new Set(input.enabledMethods));
+      }
+      return Object.keys(baseMeta).length > 0 ? JSON.stringify(baseMeta) : null;
+    })(),
     returnUrl: input.returnUrl || null,
     cancelUrl: input.cancelUrl || null,
     isActive: true,
@@ -264,7 +292,21 @@ export async function updatePaymentLink(
       ...(input.verificationMode !== undefined && { verificationMode: input.verificationMode }),
       ...(input.display !== undefined && { displayJson: JSON.stringify(input.display) }),
       ...(input.actions !== undefined && { actionsJson: JSON.stringify(input.actions) }),
-      ...(input.metadata !== undefined && { metadataJson: JSON.stringify(input.metadata) }),
+      ...((input.metadata !== undefined || input.enabledMethods !== undefined) && {
+        metadataJson: (() => {
+          const existingMeta = parseLinkMetadata(existing[0].metadataJson) ?? {};
+          const nextMeta: Record<string, unknown> =
+            input.metadata !== undefined ? { ...input.metadata } : { ...existingMeta };
+          if (input.enabledMethods === null) {
+            delete nextMeta.enabledMethods;
+          } else if (Array.isArray(input.enabledMethods) && input.enabledMethods.length > 0) {
+            nextMeta.enabledMethods = Array.from(new Set(input.enabledMethods));
+          } else if (input.metadata !== undefined && existingMeta.enabledMethods !== undefined && nextMeta.enabledMethods === undefined) {
+            nextMeta.enabledMethods = existingMeta.enabledMethods;
+          }
+          return Object.keys(nextMeta).length > 0 ? JSON.stringify(nextMeta) : null;
+        })(),
+      }),
       ...(input.returnUrl !== undefined && { returnUrl: input.returnUrl }),
       ...(input.cancelUrl !== undefined && { cancelUrl: input.cancelUrl }),
       ...(input.isActive !== undefined && { isActive: input.isActive }),
@@ -397,23 +439,30 @@ export async function getPublicPaymentLink(
     getPlatformSettings(db),
   ]);
 
+  const linkView = formatLinkView(
+    link,
+    merchant.storeName,
+    resolvedMerchantSlug,
+    origin,
+    project ? { id: project.id, name: project.name, slug: project.slug } : null
+  );
+  const enabledMethods = linkView.enabledMethods;
+  const filteredWallets =
+    enabledMethods && enabledMethods.length > 0
+      ? wallets.filter((w) => enabledMethods.includes(w.provider))
+      : wallets;
+
   return {
-    ...formatLinkView(
-      link,
-      merchant.storeName,
-      resolvedMerchantSlug,
-      origin,
-      project ? { id: project.id, name: project.name, slug: project.slug } : null
-    ),
+    ...linkView,
     storeName: effective.appName,
     merchantSlug: resolvedMerchantSlug,
     accountMode: effective.accountMode,
-    hasActiveWallets: wallets.length > 0,
+    hasActiveWallets: filteredWallets.length > 0,
     effectiveVerificationMode: link.verificationMode ?? effective.verificationMode,
     receiptPolicy: merchant.receiptPolicy,
     deviceStatus,
     platformConfig,
-    activeWallets: wallets.map((w) => ({
+    activeWallets: filteredWallets.map((w) => ({
       provider: w.provider,
       walletNumber: w.walletNumber,
       accountType: w.accountType,
@@ -441,6 +490,11 @@ export async function payPublicPaymentLink(
   }
 
   const effective = resolveEffectiveProjectConfig(merchant, project);
+  const enabledMethods = extractEnabledMethods(parseLinkMetadata(link.metadataJson));
+
+  if (enabledMethods && enabledMethods.length > 0 && input.provider && !enabledMethods.includes(input.provider)) {
+    throw new BadRequestError(`Payment method '${input.provider}' is not enabled for this payment link`);
+  }
 
   let amount: number;
   if (link.amountType === 'FIXED') {
@@ -520,6 +574,7 @@ export async function payPublicPaymentLink(
           paymentLinkSlug: link.slug,
           paymentLinkTitle: link.title,
           merchantSlug: resolvedMerchantSlug,
+          ...(enabledMethods && enabledMethods.length > 0 ? { allowedProviders: enabledMethods } : {}),
           ...(project ? { projectId: project.id, projectName: project.name, projectSlug: project.slug } : {}),
           sharePath: `/${resolvedMerchantSlug}/${link.slug}`,
           ...(input.referenceNote ? { referenceNote: input.referenceNote } : {}),

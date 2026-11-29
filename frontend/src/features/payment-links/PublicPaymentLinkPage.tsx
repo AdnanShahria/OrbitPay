@@ -89,9 +89,13 @@ export function PublicPaymentLinkPage({ slug, merchantSlug }: PublicPaymentLinkP
     );
   }
 
+  const allowedWallets =
+    link.enabledMethods && link.enabledMethods.length > 0
+      ? link.activeWallets.filter((w) => link.enabledMethods!.includes(w.provider))
+      : link.activeWallets;
   const hasNoActiveWallets =
-    link.hasActiveWallets === false || link.activeWallets.length === 0;
-  const uniqueProviders = Array.from(new Set(link.activeWallets.map((w) => w.provider)));
+    link.hasActiveWallets === false || allowedWallets.length === 0;
+  const uniqueProviders = Array.from(new Set(allowedWallets.map((w) => w.provider)));
   const effectiveProvider = selectedProvider || uniqueProviders[0] || 'BKASH';
   const displayStoreName = link.display?.appName || link.storeName;
   const monogram = getStoreMonogram(displayStoreName);

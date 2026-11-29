@@ -879,13 +879,7 @@ function EmbeddedCheckoutView({
       <div className="min-h-screen bg-background-primary-default flex flex-col justify-between antialiased">
         <div className="w-full p-4 sm:p-6 flex-1">{checkoutBody}</div>
 
-        <div className="px-4 sm:px-6 pb-4 pt-3 border-t border-separator-border space-y-3 bg-background-primary-default">
-          <div className="flex items-center justify-center text-caption-2-medium text-text-tertiary">
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <RiShieldCheckLine className="size-3.5 text-status-lime-text shrink-0" aria-hidden />
-              <span>ORBIT Pay Hub · 0% gateway fee</span>
-            </span>
-          </div>
+        <div className="px-4 sm:px-6 pb-3 pt-2 bg-background-primary-default">
           <OrbitMarketingBar compact embedded />
         </div>
       </div>

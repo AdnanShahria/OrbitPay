@@ -36,7 +36,8 @@ router.post('/session', async (c) => {
     input.customerEmail,
     input.provider,
     c.env,
-    input.projectId
+    input.projectId,
+    input.allowedProviders
   );
 
   return c.json({ success: true, data: session }, 201);

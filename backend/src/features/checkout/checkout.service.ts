@@ -7,6 +7,7 @@ import {
   mediaAssets,
   merchantOrders,
   merchants,
+  MFS_PROVIDERS,
   paymentIntents,
   smsLedger,
   verificationQueue,
@@ -74,6 +75,46 @@ const OPEN_SESSION_TTL_MS = 15 * 60 * 1000;
 const MAX_RECEIPT_UPLOADS_PER_SESSION = 3;
 const MAX_SUBMIT_ATTEMPTS = 3;
 
+function extractAllowedProviders(metadataJson?: string | null): MfsProvider[] | null {
+  if (!metadataJson) return null;
+  try {
+    const parsed = JSON.parse(metadataJson) as Record<string, unknown>;
+    if (!Array.isArray(parsed?.allowedProviders)) return null;
+    const validSet = new Set<string>(MFS_PROVIDERS);
+    const filtered = Array.from(
+      new Set(
+        parsed.allowedProviders.filter(
+          (m): m is MfsProvider => typeof m === 'string' && validSet.has(m)
+        )
+      )
+    );
+    return filtered.length > 0 ? filtered : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeAllowedProvidersMetadata(
+  existingJson: string | null | undefined,
+  allowedProviders?: MfsProvider[]
+): string | null {
+  let base: Record<string, unknown> = {};
+  if (existingJson) {
+    try {
+      const parsed = JSON.parse(existingJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        base = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      base = {};
+    }
+  }
+  if (allowedProviders && allowedProviders.length > 0) {
+    base.allowedProviders = Array.from(new Set(allowedProviders));
+  }
+  return Object.keys(base).length > 0 ? JSON.stringify(base) : null;
+}
+
 export interface CheckoutSessionResult {
   sessionId: string;
   paymentIntentId: string;
@@ -90,6 +131,7 @@ export interface CheckoutSessionResult {
   verificationMode: 'AUTO' | 'PURE_MANUAL';
   receiptPolicy: string;
   customerEmail?: string | null;
+  allowedProviders?: MfsProvider[] | null;
   deviceStatus: DeviceStatusSnapshot;
   activeWallets: {
     provider: MfsProvider;
@@ -150,7 +192,8 @@ export async function createCheckoutSession(
   customerEmail?: string,
   requestedProvider?: MfsProvider,
   env?: Env,
-  projectId?: string
+  projectId?: string,
+  allowedProviders?: MfsProvider[]
 ): Promise<CheckoutSessionResult> {
   if (amount <= 0) {
     throw new BadRequestError('Payment amount must be greater than zero');
@@ -222,13 +265,33 @@ export async function createCheckoutSession(
   }
 
   const effective = resolveEffectiveProjectConfig(merchant, project);
-  const wallets = await resolveProjectRotatedWallets(
+  const normalizedAllowedProviders =
+    allowedProviders && allowedProviders.length > 0
+      ? Array.from(new Set(allowedProviders))
+      : extractAllowedProviders(boundIntent?.metadataJson);
+
+  if (
+    requestedProvider &&
+    normalizedAllowedProviders &&
+    normalizedAllowedProviders.length > 0 &&
+    !normalizedAllowedProviders.includes(requestedProvider)
+  ) {
+    throw new BadRequestError(
+      `Payment method '${requestedProvider}' is not enabled for this checkout session`
+    );
+  }
+
+  const allWallets = await resolveProjectRotatedWallets(
     db,
     merchantId,
     project,
     requestedProvider,
     env
   );
+  const wallets =
+    normalizedAllowedProviders && normalizedAllowedProviders.length > 0
+      ? allWallets.filter((w) => normalizedAllowedProviders.includes(w.provider))
+      : allWallets;
 
   if (wallets.length === 0) {
     throw new BadRequestError(
@@ -267,6 +330,7 @@ export async function createCheckoutSession(
           uniqueAmount,
           provider: requestedProvider ?? null,
           customerJson: JSON.stringify({ email: effectiveEmail }),
+          metadataJson: mergeAllowedProvidersMetadata(null, normalizedAllowedProviders ?? undefined),
           stateVersion: 1,
           submitAttempts: 0,
           expiresAt,
@@ -314,12 +378,21 @@ export async function createCheckoutSession(
         uniqueAmount,
         provider: requestedProvider ?? null,
         customerJson: JSON.stringify({ email: effectiveEmail }),
+        metadataJson: mergeAllowedProvidersMetadata(null, normalizedAllowedProviders ?? undefined),
         stateVersion: 1,
         submitAttempts: 0,
         expiresAt,
         createdAt: now,
         updatedAt: now,
       });
+    } else if (allowedProviders && allowedProviders.length > 0) {
+      await db
+        .update(paymentIntents)
+        .set({
+          metadataJson: mergeAllowedProvidersMetadata(boundIntent.metadataJson, normalizedAllowedProviders ?? undefined),
+          updatedAt: now,
+        })
+        .where(eq(paymentIntents.id, boundIntent.id));
     }
   }
 
@@ -359,6 +432,7 @@ export async function createCheckoutSession(
     verificationMode: effective.verificationMode,
     receiptPolicy: merchant.receiptPolicy,
     customerEmail: extractRealCustomerEmail(customerEmail, reusable?.customerEmail, effectiveEmail),
+    allowedProviders: normalizedAllowedProviders ?? null,
     deviceStatus,
     activeWallets: wallets.map((w) => ({
       provider: w.provider,
@@ -425,7 +499,12 @@ export async function getPublicCheckoutSession(
   const resolvedProjectId = session.projectId ?? intent?.projectId ?? null;
   const project = await loadProjectById(db, merchant.id, resolvedProjectId);
   const effective = resolveEffectiveProjectConfig(merchant, project);
-  const wallets = await resolveProjectRotatedWallets(db, merchant.id, project, undefined, env);
+  const allowedProviders = extractAllowedProviders(intent?.metadataJson);
+  const allWallets = await resolveProjectRotatedWallets(db, merchant.id, project, undefined, env);
+  const wallets =
+    allowedProviders && allowedProviders.length > 0
+      ? allWallets.filter((w) => allowedProviders.includes(w.provider))
+      : allWallets;
   const intentCustomer = extractCustomerFromJson(intent?.customerJson);
   const customerEmail = extractRealCustomerEmail(intentCustomer.email, session.customerEmail);
 
@@ -445,6 +524,7 @@ export async function getPublicCheckoutSession(
     uniqueAmount: session.uniqueAmount,
     offsetCents: session.offsetCents,
     provider: intent?.provider ?? session.provider,
+    allowedProviders,
     verificationMode: intent?.verificationMode ?? effective.verificationMode,
     receiptPolicy: merchant.receiptPolicy,
     customerEmail,
@@ -1042,6 +1122,13 @@ export async function verifyCheckoutPayment(
     }
     if (intent.expiresAt && intent.expiresAt <= now && intent.status === 'OPEN') {
       throw new BadRequestError('Payment window has expired. Please start a new payment.');
+    }
+
+    const allowedProviders = extractAllowedProviders(intent.metadataJson);
+    if (allowedProviders && allowedProviders.length > 0 && !allowedProviders.includes(payload.provider)) {
+      throw new BadRequestError(
+        `Payment method '${payload.provider}' is not enabled for this checkout session`
+      );
     }
 
     if (intent.submitAttempts >= MAX_SUBMIT_ATTEMPTS) {

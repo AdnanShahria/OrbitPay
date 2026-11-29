@@ -71,6 +71,7 @@ export const createPaymentLinkSchema = z
     verificationMode: nullishToUndefined(z.enum(VERIFICATION_MODES)),
     display: nullishToUndefined(paymentDisplaySchema),
     actions: nullishToUndefined(z.array(paymentActionSchema).max(8)),
+    enabledMethods: nullishToUndefined(z.array(z.enum(MFS_PROVIDERS)).min(1)),
     metadata: nullishToUndefined(z.record(z.unknown())),
     returnUrl: optionalNullableUrl,
     cancelUrl: optionalNullableUrl,
@@ -112,6 +113,7 @@ export const updatePaymentLinkSchema = z.object({
   verificationMode: z.enum(VERIFICATION_MODES).optional().nullable(),
   display: paymentDisplaySchema.optional(),
   actions: z.array(paymentActionSchema).max(8).optional(),
+  enabledMethods: z.array(z.enum(MFS_PROVIDERS)).min(1).optional().nullable(),
   metadata: z.record(z.unknown()).optional(),
   returnUrl: z
     .union([

@@ -13,6 +13,7 @@ export const createSessionSchema = z.object({
     .optional()
     .or(z.literal('')),
   provider: z.enum(MFS_PROVIDERS).optional(),
+  allowedProviders: z.array(z.enum(MFS_PROVIDERS)).min(1).optional(),
 });
 
 export const verifyCheckoutSchema = z.object({

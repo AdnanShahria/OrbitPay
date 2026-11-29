@@ -35,6 +35,7 @@ export interface PaymentLinkView {
   verificationMode: VerificationMode | null;
   display: PaymentDisplayMetadata;
   actions: PaymentActionDef[];
+  enabledMethods?: MfsProvider[] | null;
   metadata: Record<string, unknown> | null;
   returnUrl: string | null;
   cancelUrl: string | null;
@@ -71,9 +72,14 @@ export interface CreatePaymentLinkDTO {
   minAmount?: number;
   maxAmount?: number;
   verificationMode?: VerificationMode;
+  enabledMethods?: MfsProvider[] | null;
   returnUrl?: string;
   maxUses?: number;
 }
+
+export type UpdatePaymentLinkDTO = Partial<CreatePaymentLinkDTO> & {
+  isActive?: boolean;
+};
 
 export function usePaymentLinks(projectId?: string) {
   return useQuery<PaymentLinkView[]>({
@@ -119,7 +125,7 @@ export function useUpdatePaymentLink() {
       patch,
     }: {
       id: string;
-      patch: Partial<CreatePaymentLinkDTO> & { isActive?: boolean };
+      patch: UpdatePaymentLinkDTO;
     }) => {
       const res = await authFetch(`/api/v1/payment-links/${encodeURIComponent(id)}`, {
         method: 'PATCH',

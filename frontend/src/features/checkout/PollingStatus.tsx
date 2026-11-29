@@ -8,6 +8,7 @@ import type { CheckoutPollStatus } from './useCheckout';
 import {
   RiCheckboxCircleLine,
   RiArrowRightLine,
+  RiArrowRightUpLine,
   RiEditLine,
   RiErrorWarningLine,
   RiAdminLine,
@@ -461,6 +462,16 @@ export function PollingStatus({
             </Button>
           )}
         </div>
+
+        <a
+          href="https://orbitsaas.cloud"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-separator-border bg-background-secondary-default/50 hover:bg-background-secondary-default text-caption-1-medium text-text-secondary hover:text-text-primary transition-colors"
+        >
+          <span className="truncate">Visit orbitsaas.cloud — Automated Payment System</span>
+          <RiArrowRightUpLine className="size-4 shrink-0 text-foreground-icon-tertiary" aria-hidden />
+        </a>
       </div>
     );
   }

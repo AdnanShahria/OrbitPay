@@ -11,6 +11,7 @@ import {
   verificationQueue,
   type MerchantProjectRecord,
   type MerchantRecord,
+  type MfsProvider,
   type PaymentIntentRecord,
   type ResolutionSource,
 } from '../../db/schema';
@@ -236,7 +237,21 @@ export async function createPaymentIntent(
     validateSafeWebhookUrl(callbackUrl, env, effective.allowedCallbackOrigins);
   }
 
-  const wallets = await resolveProjectRotatedWallets(db, merchant.id, project, input.provider, env);
+  const rawAllowed = input.allowedProviders?.length
+    ? input.allowedProviders
+    : Array.isArray(input.metadata?.allowedProviders)
+      ? input.metadata.allowedProviders.filter((p): p is MfsProvider => typeof p === 'string')
+      : null;
+  const allowedProviders = rawAllowed && rawAllowed.length > 0 ? rawAllowed : null;
+
+  if (allowedProviders && input.provider && !allowedProviders.includes(input.provider)) {
+    throw new BadRequestError(`Payment method '${input.provider}' is not enabled for this payment`);
+  }
+
+  const allWallets = await resolveProjectRotatedWallets(db, merchant.id, project, input.provider, env);
+  const wallets = allowedProviders
+    ? allWallets.filter((w) => allowedProviders.includes(w.provider))
+    : allWallets;
 
   if (wallets.length === 0) {
     throw new BadRequestError(
@@ -370,7 +385,10 @@ export async function createPaymentIntent(
   const displayJson = input.display ? JSON.stringify(input.display) : null;
   const actionsJson = input.actions ? JSON.stringify(input.actions) : null;
   const customerJson = input.customer ? JSON.stringify(input.customer) : null;
-  const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+  const mergedMetadata = allowedProviders
+    ? { ...(input.metadata ?? {}), allowedProviders }
+    : input.metadata;
+  const metadataJson = mergedMetadata ? JSON.stringify(mergedMetadata) : null;
 
   const reserved = await reserveUniqueCheckoutSession(db, {
     merchantId: merchant.id,

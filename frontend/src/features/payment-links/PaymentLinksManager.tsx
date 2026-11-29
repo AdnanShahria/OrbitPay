@@ -30,7 +30,7 @@ import {
 } from '@/components/base/table/table';
 import { toast } from '@/components/base/toast/toast';
 import { cx } from '@/utils/cx';
-import { formatBDT, formatDate } from '@/shared/utils/format';
+import { formatBDT, formatDate, MfsProvider, MFS_METADATA } from '@/shared/utils/format';
 import {
   RiAddLine,
   RiArrowDownSLine,
@@ -41,6 +41,8 @@ import {
   RiFileCopyLine,
   RiLinksLine,
 } from '@remixicon/react';
+
+const ALL_MFS_PROVIDERS: MfsProvider[] = ['BKASH', 'NAGAD', 'ROCKET', 'UPAY', 'CELLFIN'];
 
 const VERTICAL_OPTIONS: Array<{ label: string; value: VerticalProfile }> = [
   { label: 'Custom / General', value: 'custom' },
@@ -89,6 +91,7 @@ export function PaymentLinksManager() {
   const [verificationMode, setVerificationMode] = useState<'DEFAULT' | VerificationMode>('DEFAULT');
   const [maxUses, setMaxUses] = useState('');
   const [returnUrl, setReturnUrl] = useState('');
+  const [enabledMethods, setEnabledMethods] = useState<MfsProvider[]>(ALL_MFS_PROVIDERS);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
 
   const merchantSlug =
@@ -127,7 +130,21 @@ export function PaymentLinksManager() {
     setVerificationMode('DEFAULT');
     setMaxUses('');
     setReturnUrl('');
+    setEnabledMethods(ALL_MFS_PROVIDERS);
     setShowAdvancedOptions(false);
+  };
+
+  const toggleMethod = (provider: MfsProvider) => {
+    setEnabledMethods((prev) => {
+      if (prev.includes(provider)) {
+        if (prev.length <= 1) {
+          toast.error('At least one payment method must remain enabled');
+          return prev;
+        }
+        return prev.filter((p) => p !== provider);
+      }
+      return ALL_MFS_PROVIDERS.filter((p) => p === provider || prev.includes(p));
+    });
   };
 
   const openCreateModal = () => {
@@ -152,6 +169,11 @@ export function PaymentLinksManager() {
     setVerificationMode(link.verificationMode ?? 'DEFAULT');
     setMaxUses(link.maxUses != null ? String(link.maxUses) : '');
     setReturnUrl(link.returnUrl || '');
+    setEnabledMethods(
+      link.enabledMethods && link.enabledMethods.length > 0
+        ? link.enabledMethods
+        : ALL_MFS_PROVIDERS,
+    );
     setIsModalOpen(true);
   };
 
@@ -186,6 +208,8 @@ export function PaymentLinksManager() {
             minAmount: amountType === 'OPEN' && Number(minAmount) > 0 ? Number(minAmount) : undefined,
             maxAmount: amountType === 'OPEN' && Number(maxAmount) > 0 ? Number(maxAmount) : undefined,
             verificationMode: verificationMode === 'DEFAULT' ? undefined : verificationMode,
+            enabledMethods:
+              enabledMethods.length === ALL_MFS_PROVIDERS.length ? null : enabledMethods,
             maxUses: Number(maxUses) > 0 ? Number(maxUses) : undefined,
             returnUrl: returnUrl.trim() || undefined,
           },
@@ -205,6 +229,8 @@ export function PaymentLinksManager() {
           minAmount: amountType === 'OPEN' && Number(minAmount) > 0 ? Number(minAmount) : undefined,
           maxAmount: amountType === 'OPEN' && Number(maxAmount) > 0 ? Number(maxAmount) : undefined,
           verificationMode: verificationMode === 'DEFAULT' ? undefined : verificationMode,
+          enabledMethods:
+            enabledMethods.length === ALL_MFS_PROVIDERS.length ? undefined : enabledMethods,
           maxUses: Number(maxUses) > 0 ? Number(maxUses) : undefined,
           returnUrl: returnUrl.trim() || undefined,
         });
@@ -363,6 +389,16 @@ export function PaymentLinksManager() {
                           <span className="whitespace-nowrap tabular-nums tnum">
                             {formatDate(link.createdAt)}
                           </span>
+                          {link.enabledMethods &&
+                            link.enabledMethods.length > 0 &&
+                            link.enabledMethods.length < ALL_MFS_PROVIDERS.length && (
+                              <>
+                                <span aria-hidden>·</span>
+                                <span className="text-text-secondary truncate">
+                                  {link.enabledMethods.map((m) => MFS_METADATA[m]?.name || m).join(', ')}
+                                </span>
+                              </>
+                            )}
                         </div>
                       </div>
                     </TableCell>
@@ -551,6 +587,47 @@ export function PaymentLinksManager() {
               onChange={setDescription}
               placeholder="Short note shown to buyer"
             />
+
+            {/* Enabled Payment Methods */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption-1-medium text-text-secondary">
+                  Enabled Payment Methods
+                </span>
+                <span className="text-caption-2-regular text-text-tertiary">
+                  {enabledMethods.length === ALL_MFS_PROVIDERS.length
+                    ? 'All methods'
+                    : `${enabledMethods.length} selected`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ALL_MFS_PROVIDERS.map((prov) => {
+                  const meta = MFS_METADATA[prov];
+                  const isEnabled = enabledMethods.includes(prov);
+                  return (
+                    <button
+                      key={prov}
+                      type="button"
+                      aria-pressed={isEnabled}
+                      onClick={() => toggleMethod(prov)}
+                      className={cx(
+                        'min-h-10 px-3 rounded-full border text-caption-1-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
+                        isEnabled
+                          ? 'border-text-primary bg-background-secondary-default text-text-primary'
+                          : 'border-border-button-default bg-background-primary-default text-text-tertiary opacity-60 hover:opacity-100',
+                      )}
+                    >
+                      <span
+                        className="size-2 rounded-full shrink-0"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <span>{meta.name}</span>
+                      {isEnabled && <RiCheckLine className="size-3.5 text-text-primary" aria-hidden />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Collapsible Advanced Options */}
             <div className="rounded-2xl border border-separator-border bg-background-secondary-default/40 overflow-hidden">
