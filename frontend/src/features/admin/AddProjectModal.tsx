@@ -572,7 +572,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
 
             <Input
               label={accountMode === 'STANDALONE' ? 'Account / Brand Name' : 'Storefront / Client Name'}
-              placeholder="e.g. Aurelia Lifestyle, Summit Events, Personal Hub"
+              placeholder="e.g. Bolt Store, Summit Events, Personal Hub"
               value={storeName}
               onChange={setStoreName}
               isRequired

@@ -80,6 +80,20 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function sanitizeDisplayName(name?: string): string {
+  return String(name || '').replace(/["\r\n<>]/g, '').trim();
+}
+
+function formatFromHeader(rawFrom: string, fromName?: string): string {
+  const trimmedFrom = String(rawFrom || '').trim();
+  if (!trimmedFrom) return trimmedFrom;
+  if (trimmedFrom.includes('<') && trimmedFrom.includes('>')) {
+    return trimmedFrom;
+  }
+  const cleanName = sanitizeDisplayName(fromName);
+  return cleanName ? `"${cleanName}" <${trimmedFrom}>` : trimmedFrom;
+}
+
 async function postToOrbitMail(opts: {
   url: string;
   apiKey: string;
@@ -87,6 +101,7 @@ async function postToOrbitMail(opts: {
   to: string[];
   subject: string;
   html: string;
+  text?: string;
 }): Promise<Response> {
   return fetch(opts.url, {
     method: 'POST',
@@ -99,6 +114,7 @@ async function postToOrbitMail(opts: {
       to: opts.to,
       subject: opts.subject,
       html: opts.html,
+      ...(opts.text ? { text: opts.text } : {}),
     }),
     signal: AbortSignal.timeout(10000),
   });
@@ -116,7 +132,7 @@ function normalizeEmailPayload(env: Env, req: EmailSendRequest): NormalizedEmail
     text: req.text,
     explicitFrom: req.from,
     fromEmail: req.from || env.EMAIL_FROM || env.ORBITMAIL_FROM || DEFAULT_ORBITMAIL_FROM,
-    fromName: req.fromName || env.EMAIL_FROM_NAME || 'ORBIT Payment Hub',
+    fromName: req.fromName || env.EMAIL_FROM_NAME || 'Orbit Pay',
     replyTo: req.replyTo,
   };
 }
@@ -219,10 +235,11 @@ const EMAIL_ADAPTERS: Record<string, ProviderAdapter<NormalizedEmailPayload, Ema
       const res = await postToOrbitMail({
         url: config.url,
         apiKey: config.apiKey,
-        from: payload.explicitFrom || config.from,
+        from: formatFromHeader(payload.explicitFrom || config.from, payload.fromName),
         to: payload.toList,
         subject: payload.subject,
         html,
+        text: payload.text,
       });
 
       if (!res.ok) {
@@ -605,10 +622,12 @@ export async function sendEmail(
     to,
     subject,
     html,
+    fromName,
   }: {
     to: string | string[];
     subject: string;
     html: string;
+    fromName?: string;
   },
   env?: Partial<Env>
 ): Promise<{ id?: string; [key: string]: unknown }> {
@@ -616,7 +635,7 @@ export async function sendEmail(
   const res = await postToOrbitMail({
     url: config.url,
     apiKey: config.apiKey,
-    from: config.from,
+    from: formatFromHeader(config.from, fromName || env?.EMAIL_FROM_NAME || 'Orbit Pay'),
     to: Array.isArray(to) ? to : [to],
     subject,
     html,

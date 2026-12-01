@@ -228,7 +228,7 @@ export function ProjectManagerTable({
               onClick={handleSeedDemo}
               isLoading={seedMutation.isPending}
               leadingIcon={RiSparklingLine}
-              title="Populates realistic client storefronts (Aurelia, NewznBD, Orbit Cloud Store)"
+              title="Populates realistic client storefronts (Orbit Luxe, NewznBD, Orbit Cloud Store)"
             >
               Seed Demo Stores
             </Button>
@@ -545,7 +545,7 @@ export function ProjectManagerTable({
                 label="Payment Link Handle (Slug)"
                 value={editSlug}
                 onChange={(val) => setEditSlug(val.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
-                placeholder="e.g. aurelia-bd"
+                placeholder="e.g. orbit-store"
                 hint={`payment.orbitsaas.cloud/${editSlug || 'store-handle'}/slug`}
                 inputClassName="font-mono"
               />

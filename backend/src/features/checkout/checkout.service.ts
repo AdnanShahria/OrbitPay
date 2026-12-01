@@ -131,6 +131,7 @@ export interface CheckoutSessionResult {
   verificationMode: 'AUTO' | 'PURE_MANUAL';
   receiptPolicy: string;
   customerEmail?: string | null;
+  customerPhone?: string | null;
   allowedProviders?: MfsProvider[] | null;
   deviceStatus: DeviceStatusSnapshot;
   activeWallets: {
@@ -193,7 +194,8 @@ export async function createCheckoutSession(
   requestedProvider?: MfsProvider,
   env?: Env,
   projectId?: string,
-  allowedProviders?: MfsProvider[]
+  allowedProviders?: MfsProvider[],
+  customerPhone?: string
 ): Promise<CheckoutSessionResult> {
   if (amount <= 0) {
     throw new BadRequestError('Payment amount must be greater than zero');
@@ -201,6 +203,7 @@ export async function createCheckoutSession(
 
   const baseAmount = Math.round(amount * 100) / 100;
   const effectiveEmail = customerEmail?.trim() || 'buyer@orbitsaas.cloud';
+  const effectivePhone = customerPhone?.trim() || undefined;
 
   const merchantRes = await db
     .select()
@@ -329,7 +332,10 @@ export async function createCheckoutSession(
           baseAmount,
           uniqueAmount,
           provider: requestedProvider ?? null,
-          customerJson: JSON.stringify({ email: effectiveEmail }),
+          customerJson: JSON.stringify({
+            email: effectiveEmail,
+            ...(effectivePhone ? { phone: effectivePhone } : {}),
+          }),
           metadataJson: mergeAllowedProvidersMetadata(null, normalizedAllowedProviders ?? undefined),
           stateVersion: 1,
           submitAttempts: 0,
@@ -377,7 +383,10 @@ export async function createCheckoutSession(
         baseAmount,
         uniqueAmount,
         provider: requestedProvider ?? null,
-        customerJson: JSON.stringify({ email: effectiveEmail }),
+        customerJson: JSON.stringify({
+          email: effectiveEmail,
+          ...(effectivePhone ? { phone: effectivePhone } : {}),
+        }),
         metadataJson: mergeAllowedProvidersMetadata(null, normalizedAllowedProviders ?? undefined),
         stateVersion: 1,
         submitAttempts: 0,
@@ -432,6 +441,7 @@ export async function createCheckoutSession(
     verificationMode: effective.verificationMode,
     receiptPolicy: merchant.receiptPolicy,
     customerEmail: extractRealCustomerEmail(customerEmail, reusable?.customerEmail, effectiveEmail),
+    customerPhone: effectivePhone ?? extractCustomerFromJson(boundIntent?.customerJson).phone ?? null,
     allowedProviders: normalizedAllowedProviders ?? null,
     deviceStatus,
     activeWallets: wallets.map((w) => ({
@@ -528,6 +538,7 @@ export async function getPublicCheckoutSession(
     verificationMode: intent?.verificationMode ?? effective.verificationMode,
     receiptPolicy: merchant.receiptPolicy,
     customerEmail,
+    customerPhone: intentCustomer.phone ?? null,
     deviceStatus,
     activeWallets: wallets.map((w) => ({
       provider: w.provider,

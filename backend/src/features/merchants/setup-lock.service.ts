@@ -178,6 +178,7 @@ export async function requestSetupUnlockOtp(
       subject: `ORBIT Setup Unlock OTP (${merchant.storeName})`,
       text: textBody,
       html: htmlBody,
+      fromName: 'Orbit Pay',
     },
     {
       db,

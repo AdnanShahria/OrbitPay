@@ -34,6 +34,9 @@ export interface CheckoutStepperProps {
   onSelectProvider: (provider: MfsProvider) => void;
   activeWallet: ActiveWallet | null;
   activeWallets: ActiveWallet[];
+  checkoutPhone?: string;
+  useCheckoutNumber?: boolean;
+  onToggleUseCheckoutNumber?: (checked: boolean) => void;
   senderNumber: string;
   onChangeSenderNumber: (val: string) => void;
   paidAmount: string;
@@ -71,6 +74,9 @@ export function CheckoutStepper({
   onSelectProvider,
   activeWallet,
   activeWallets,
+  checkoutPhone,
+  useCheckoutNumber = false,
+  onToggleUseCheckoutNumber,
   senderNumber,
   onChangeSenderNumber,
   trxId,
@@ -311,6 +317,46 @@ export function CheckoutStepper({
 
           {/* Minimal 2-Field Form: Mobile Number + TrxID */}
           <div className="space-y-3.5">
+            {checkoutPhone && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={useCheckoutNumber}
+                onClick={() => onToggleUseCheckoutNumber?.(!useCheckoutNumber)}
+                className={cx(
+                  'w-full rounded-xl border px-3 py-2.5 flex items-start gap-2.5 text-start transition-colors cursor-pointer',
+                  useCheckoutNumber
+                    ? 'border-border-button-active bg-background-secondary-default'
+                    : 'border-border-button-default bg-background-primary-default hover:border-border-button-hover',
+                )}
+              >
+                <span
+                  aria-hidden
+                  className={cx(
+                    'mt-0.5 size-4 rounded flex items-center justify-center border shrink-0 transition-colors',
+                    useCheckoutNumber
+                      ? 'bg-text-primary border-text-primary text-background-primary-default'
+                      : 'border-border-button-default bg-background-primary-default',
+                  )}
+                >
+                  {useCheckoutNumber && <RiCheckLine className="size-3" />}
+                </span>
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="flex flex-wrap items-center gap-1.5 text-caption-1-medium text-text-primary">
+                    <span>Use checkout number</span>
+                    <span className="font-mono text-caption-2-medium text-text-secondary tnum px-1.5 py-0.5 rounded bg-background-primary-default border border-separator-border">
+                      {checkoutPhone}
+                    </span>
+                  </span>
+                  <span className="block text-caption-2-regular text-text-tertiary">
+                    {useCheckoutNumber
+                      ? 'Uncheck or edit below if paying from another number'
+                      : 'Tap to auto-fill your checkout number'}
+                  </span>
+                </span>
+              </button>
+            )}
+
             <Input
               label={`Your ${meta.name} Mobile Number`}
               type="tel"

@@ -432,9 +432,9 @@ router.post('/seed-demo', requireAdminAuth, async (c) => {
   const db = c.get('db');
   const demoProjects = [
     {
-      id: 'mer_live_aurelia_01',
-      storeName: 'Aurelia Lifestyle BD',
-      webhookUrl: 'https://aurelia.shop/payment/v1',
+      id: 'mer_live_orbit_luxe_01',
+      storeName: 'Orbit Luxe BD',
+      webhookUrl: 'https://luxe.orbitsaas.cloud/payment/v1',
       gracePeriodMinutes: 60,
     },
     {

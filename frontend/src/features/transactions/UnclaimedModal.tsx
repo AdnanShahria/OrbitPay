@@ -218,7 +218,7 @@ export function UnclaimedModal({
           <div className="flex items-start gap-2">
             <Input
               aria-label="Manual order ID"
-              placeholder="e.g. ORD-10492 or AURELIA-9921"
+              placeholder="e.g. ORD-10492 or Bolt 2001"
               value={manualOrderId}
               onChange={setManualOrderId}
               inputClassName="font-mono"

@@ -335,4 +335,16 @@
     <string name="settings_diagnostics_row_desc_default">Check SIM numbers, permissions &amp; push</string>
     <string name="settings_diagnostics_row_desc_ready">Ready · %1$d active wallets</string>
     <string name="settings_diagnostics_row_desc_attention">Action required · Tap to inspect</string>
+
+    <!-- Admin Correction / Bidirectional Verify ↔ Unverify -->
+    <string name="intent_correction_badge">Admin Correction: %1$s → %2$s</string>
+    <string name="intent_mark_verified_correction">Mark Verified (Correction)</string>
+    <string name="intent_mark_unverified">Mark Unverified</string>
+    <string name="intent_approve_correction_title">Reverse rejection &amp; verify?</string>
+    <string name="intent_approve_correction_body">Reverses mistaken rejection for %1$s (%2$s), marks it verified, and syncs to the store.</string>
+    <string name="intent_correction_note_label">Correction note (optional)</string>
+    <string name="intent_correction_note_placeholder">e.g. Mistakenly rejected — verified in MFS</string>
+    <string name="intent_unverify_dialog_title">Mark payment as unverified?</string>
+    <string name="intent_unverify_dialog_body">Reverses verification for %1$s (%2$s), releases wallet &amp; TrxID lock, and marks the connected store order unverified.</string>
+    <string name="intent_unverify_reason_placeholder">e.g. Mistakenly verified — wrong TrxID</string>
 </resources>

@@ -116,6 +116,8 @@ export function PaymentIntentsManager() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [inspectingIntent, setInspectingIntent] = useState<PaymentIntentView | null>(null);
+  const [approvingCorrectionIntent, setApprovingCorrectionIntent] = useState<PaymentIntentView | null>(null);
+  const [approveCorrectionReason, setApproveCorrectionReason] = useState('');
   const [rejectingIntent, setRejectingIntent] = useState<PaymentIntentView | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
@@ -141,19 +143,29 @@ export function PaymentIntentsManager() {
   const items = data?.items ?? [];
   const manualReviewCount = items.filter((i) => i.status === 'MANUAL_REVIEW_REQUIRED').length;
 
-  const handleApprove = async (intent: PaymentIntentView) => {
+  const handleApprove = async (intent: PaymentIntentView, correctionReason?: string) => {
     if (resolveMutation.isPending) return;
+    const isCorrection = intent.status === 'REJECTED';
     setActiveActionId(`approve:${intent.id}`);
     try {
       await resolveMutation.mutateAsync({
         paymentIntentId: intent.id,
         decision: 'APPROVE',
+        isCorrection,
         expectedStateVersion: intent.stateVersion,
+        reason: correctionReason?.trim() || undefined,
         trxId: intent.trxId || undefined,
       });
-      toast.success(`${intent.externalRefId} approved`, {
-        description: 'Ledger settled and signed webhook dispatched.',
-      });
+      toast.success(
+        isCorrection
+          ? `${intent.externalRefId} marked verified (correction)`
+          : `${intent.externalRefId} approved`,
+        {
+          description: 'Ledger settled and signed webhook dispatched.',
+        },
+      );
+      setApprovingCorrectionIntent(null);
+      setApproveCorrectionReason('');
       if (inspectingIntent?.id === intent.id) {
         setInspectingIntent(null);
       }
@@ -166,22 +178,32 @@ export function PaymentIntentsManager() {
 
   const handleConfirmReject = async () => {
     if (!rejectingIntent || resolveMutation.isPending) return;
+    const isUnverify = rejectingIntent.status === 'VERIFIED';
     setActiveActionId(`reject:${rejectingIntent.id}`);
     try {
       await resolveMutation.mutateAsync({
         paymentIntentId: rejectingIntent.id,
-        decision: 'REJECT',
+        decision: isUnverify ? 'UNVERIFY' : 'REJECT',
+        isCorrection: isUnverify,
         expectedStateVersion: rejectingIntent.stateVersion,
-        reason: rejectReason.trim() || 'Rejected by merchant review',
+        reason:
+          rejectReason.trim() ||
+          (isUnverify
+            ? 'Mistakenly verified — marked unverified by admin'
+            : 'Rejected by merchant review'),
       });
-      toast.success(`${rejectingIntent.externalRefId} rejected`);
+      toast.success(
+        isUnverify
+          ? `${rejectingIntent.externalRefId} marked unverified (correction)`
+          : `${rejectingIntent.externalRefId} rejected`,
+      );
       setRejectingIntent(null);
       setRejectReason('');
       if (inspectingIntent?.id === rejectingIntent.id) {
         setInspectingIntent(null);
       }
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Rejection failed');
+      toast.error(err instanceof Error ? err.message : 'Action failed');
     } finally {
       setActiveActionId(null);
     }
@@ -482,9 +504,20 @@ export function PaymentIntentsManager() {
 
                     <TableCell>
                       <div className="space-y-1">
-                        <Chip variant="bold" color={statusBadge.color}>
-                          {statusBadge.label}
-                        </Chip>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Chip variant="bold" color={statusBadge.color}>
+                            {statusBadge.label}
+                          </Chip>
+                          {intent.lastCorrection && (
+                            <Chip
+                              variant="caption"
+                              color="orange"
+                              title={`${intent.lastCorrection.fromStatus} → ${intent.lastCorrection.toStatus}: ${intent.lastCorrection.reason}`}
+                            >
+                              Corrected
+                            </Chip>
+                          )}
+                        </div>
                         {intent.escalationReason && (
                           <div
                             title={intent.escalationReason}
@@ -531,6 +564,35 @@ export function PaymentIntentsManager() {
                               Reject
                             </Button>
                           </>
+                        )}
+
+                        {intent.status === 'REJECTED' && (
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            leadingIcon={RiCheckboxCircleLine}
+                            onClick={() => {
+                              setApprovingCorrectionIntent(intent);
+                              setApproveCorrectionReason('Mistakenly rejected — verified by admin');
+                            }}
+                          >
+                            Mark Verified
+                          </Button>
+                        )}
+
+                        {intent.status === 'VERIFIED' && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            leadingIcon={RiCloseCircleLine}
+                            onClick={() => {
+                              setRejectingIntent(intent);
+                              setRejectReason('Mistakenly verified — marked unverified by admin');
+                            }}
+                            className="text-text-destructive"
+                          >
+                            Unverify
+                          </Button>
                         )}
 
                         {(intent.actions || []).map((act) => (
@@ -637,6 +699,20 @@ export function PaymentIntentsManager() {
                 </div>
               )}
 
+              {inspectingIntent.lastCorrection && (
+                <div className="p-3 rounded-xl bg-status-yellow-background/40 border border-border-button-default text-caption-1-regular space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-text-primary">
+                      Admin Correction Audit ({inspectingIntent.lastCorrection.fromStatus} → {inspectingIntent.lastCorrection.toStatus})
+                    </span>
+                    <span className="text-caption-2-regular text-text-tertiary">
+                      {inspectingIntent.lastCorrection.source} · {formatDate(inspectingIntent.lastCorrection.at)}
+                    </span>
+                  </div>
+                  <p className="text-text-secondary">{inspectingIntent.lastCorrection.reason}</p>
+                </div>
+              )}
+
               {inspectingIntent.receiptUrl ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -699,12 +775,72 @@ export function PaymentIntentsManager() {
                   </Button>
                 </>
               )}
+              {inspectingIntent.status === 'REJECTED' && (
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setApprovingCorrectionIntent(inspectingIntent);
+                    setApproveCorrectionReason('Mistakenly rejected — verified by admin');
+                  }}
+                >
+                  Mark Verified (Correction)
+                </Button>
+              )}
+              {inspectingIntent.status === 'VERIFIED' && (
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setRejectingIntent(inspectingIntent);
+                    setRejectReason('Mistakenly verified — marked unverified by admin');
+                  }}
+                >
+                  Mark Unverified (Correction)
+                </Button>
+              )}
             </ModalFooter>
           </>
         )}
       </Modal>
 
-      {/* Reject Reason Dialog */}
+      {/* Approve Mistakenly Rejected Payment Dialog */}
+      <Modal
+        isOpen={Boolean(approvingCorrectionIntent)}
+        onOpenChange={(open) => !open && setApprovingCorrectionIntent(null)}
+        size="sm"
+        role="alertdialog"
+      >
+        <ModalHeader
+          title="Mark rejected payment as verified?"
+          description={`Ref: ${approvingCorrectionIntent?.externalRefId || ''}. This reverses a mistaken rejection, settles the ledger, and notifies the connected store.`}
+        />
+        <ModalBody>
+          <Input
+            label="Correction note"
+            placeholder="e.g. Mistakenly rejected — payment confirmed in MFS statement"
+            value={approveCorrectionReason}
+            onChange={setApproveCorrectionReason}
+          />
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="secondary" onClick={() => setApprovingCorrectionIntent(null)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            isLoading={Boolean(
+              approvingCorrectionIntent && activeActionId === `approve:${approvingCorrectionIntent.id}`,
+            )}
+            onClick={() =>
+              approvingCorrectionIntent &&
+              handleApprove(approvingCorrectionIntent, approveCorrectionReason)
+            }
+          >
+            Confirm Mark Verified
+          </Button>
+        </ModalFooter>
+      </Modal>
+
+      {/* Reject / Unverify Reason Dialog */}
       <Modal
         isOpen={Boolean(rejectingIntent)}
         onOpenChange={(open) => !open && setRejectingIntent(null)}
@@ -712,14 +848,26 @@ export function PaymentIntentsManager() {
         role="alertdialog"
       >
         <ModalHeader
-          title="Reject payment submission"
-          description={`Ref: ${rejectingIntent?.externalRefId || ''}. Provide a reason visible to the customer or team.`}
+          title={
+            rejectingIntent?.status === 'VERIFIED'
+              ? 'Reverse verification (mark unverified)'
+              : 'Reject payment submission'
+          }
+          description={
+            rejectingIntent?.status === 'VERIFIED'
+              ? `Ref: ${rejectingIntent?.externalRefId || ''}. Reverses verification, releases TrxID/SMS & wallet quota, and marks the store order unverified.`
+              : `Ref: ${rejectingIntent?.externalRefId || ''}. Provide a reason visible to the customer or team.`
+          }
           tone="danger"
         />
         <ModalBody>
           <Input
-            label="Rejection reason"
-            placeholder="e.g. TrxID not found in MFS statement"
+            label={rejectingIntent?.status === 'VERIFIED' ? 'Correction reason' : 'Rejection reason'}
+            placeholder={
+              rejectingIntent?.status === 'VERIFIED'
+                ? 'e.g. Mistakenly verified — wrong TrxID or amount'
+                : 'e.g. TrxID not found in MFS statement'
+            }
             value={rejectReason}
             onChange={setRejectReason}
           />
@@ -733,7 +881,7 @@ export function PaymentIntentsManager() {
             isLoading={Boolean(rejectingIntent && activeActionId === `reject:${rejectingIntent.id}`)}
             onClick={handleConfirmReject}
           >
-            Confirm Reject
+            {rejectingIntent?.status === 'VERIFIED' ? 'Confirm Mark Unverified' : 'Confirm Reject'}
           </Button>
         </ModalFooter>
       </Modal>

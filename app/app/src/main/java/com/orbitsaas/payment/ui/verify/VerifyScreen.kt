@@ -327,24 +327,32 @@ fun VerifyScreen(
     }
 
     pendingApproveIntent?.let { intent ->
+        val isCorrection = intent.status.equals("REJECTED", ignoreCase = true)
         ApproveIntentDialog(
             intent = intent,
             isSubmitting = state.actionInProgressIntentId == intent.id,
             onDismiss = { pendingApproveIntent = null },
-            onConfirmApprove = {
-                viewModel.resolvePaymentIntent(intent.id, "APPROVE", intent.stateVersion, null)
+            onConfirmApprove = { note ->
+                viewModel.resolvePaymentIntent(intent.id, "APPROVE", intent.stateVersion, note, isCorrection)
                 pendingApproveIntent = null
             }
         )
     }
 
     pendingRejectIntent?.let { intent ->
+        val isUnverify = intent.status.equals("VERIFIED", ignoreCase = true)
         RejectIntentDialog(
             intent = intent,
             isSubmitting = state.actionInProgressIntentId == intent.id,
             onDismiss = { pendingRejectIntent = null },
             onConfirmReject = { reason ->
-                viewModel.resolvePaymentIntent(intent.id, "REJECT", intent.stateVersion, reason)
+                viewModel.resolvePaymentIntent(
+                    intent.id,
+                    if (isUnverify) "UNVERIFY" else "REJECT",
+                    intent.stateVersion,
+                    reason,
+                    isUnverify
+                )
                 pendingRejectIntent = null
             }
         )

@@ -12,6 +12,7 @@ export const createSessionSchema = z.object({
     .email('Valid customer email is required')
     .optional()
     .or(z.literal('')),
+  customerPhone: z.string().trim().max(30).optional().or(z.literal('')),
   provider: z.enum(MFS_PROVIDERS).optional(),
   allowedProviders: z.array(z.enum(MFS_PROVIDERS)).min(1).optional(),
 });

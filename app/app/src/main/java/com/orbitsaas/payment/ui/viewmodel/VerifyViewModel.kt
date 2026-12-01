@@ -193,7 +193,8 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
         intentId: String,
         decision: String,
         expectedStateVersion: Int? = null,
-        reason: String? = null
+        reason: String? = null,
+        isCorrection: Boolean = false
     ) {
         if (_uiState.value.actionInProgressIntentId != null) return
         viewModelScope.launch {
@@ -203,12 +204,18 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                     intentId = intentId,
                     decision = decision,
                     expectedStateVersion = expectedStateVersion,
-                    reason = reason
+                    reason = reason,
+                    isCorrection = isCorrection
                 )
             }
             result.onSuccess { data ->
                 val ref = data.paymentIntent?.externalRefId ?: intentId
-                val verb = if (decision.equals("APPROVE", ignoreCase = true)) "approved" else "rejected"
+                val verb = when {
+                    decision.equals("UNVERIFY", ignoreCase = true) -> "marked unverified (correction)"
+                    decision.equals("APPROVE", ignoreCase = true) && isCorrection -> "marked verified (correction)"
+                    decision.equals("APPROVE", ignoreCase = true) -> "approved"
+                    else -> "rejected"
+                }
                 _uiState.update {
                     it.copy(
                         actionInProgressIntentId = null,

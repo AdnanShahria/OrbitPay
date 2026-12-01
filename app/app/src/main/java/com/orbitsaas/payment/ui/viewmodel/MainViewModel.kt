@@ -602,7 +602,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         intentId: String,
         decision: String,
         expectedStateVersion: Int? = null,
-        reason: String? = null
+        reason: String? = null,
+        isCorrection: Boolean = false
     ) {
         if (_actionInProgressIntentId.value != null) return
 
@@ -613,7 +614,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     intentId = intentId,
                     decision = decision,
                     expectedStateVersion = expectedStateVersion,
-                    reason = reason
+                    reason = reason,
+                    isCorrection = isCorrection
                 )
             }
 
@@ -623,7 +625,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (existing.id == updated.id) updated else existing
                     }
                 }
-                val verb = if (decision.equals("APPROVE", ignoreCase = true)) "approved" else "rejected"
+                val verb = when {
+                    decision.equals("UNVERIFY", ignoreCase = true) -> "marked unverified (correction)"
+                    decision.equals("APPROVE", ignoreCase = true) && isCorrection -> "marked verified (correction)"
+                    decision.equals("APPROVE", ignoreCase = true) -> "approved"
+                    else -> "rejected"
+                }
                 val ref = data.paymentIntent?.externalRefId ?: intentId
                 _feedbackMessage.value = "Payment $ref $verb"
                 refreshPaymentIntents()

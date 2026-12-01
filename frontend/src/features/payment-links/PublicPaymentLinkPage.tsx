@@ -308,6 +308,9 @@ function PublicLinkActiveCheckout({
     setSelectedProvider,
     activeWallet,
     activeWallets,
+    checkoutPhone,
+    useCheckoutNumber,
+    toggleUseCheckoutNumber,
     senderNumber,
     setSenderNumber,
     paidAmount,
@@ -424,6 +427,9 @@ function PublicLinkActiveCheckout({
               onSelectProvider={setSelectedProvider}
               activeWallet={activeWallet}
               activeWallets={activeWallets}
+              checkoutPhone={checkoutPhone}
+              useCheckoutNumber={useCheckoutNumber}
+              onToggleUseCheckoutNumber={toggleUseCheckoutNumber}
               senderNumber={senderNumber}
               onChangeSenderNumber={setSenderNumber}
               paidAmount={paidAmount}

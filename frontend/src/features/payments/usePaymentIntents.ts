@@ -26,6 +26,15 @@ export type VerticalProfile =
   | 'digital_topup'
   | 'custom';
 
+export interface StatusCorrectionEntry {
+  fromStatus: string;
+  toStatus: string;
+  reason: string;
+  source: string;
+  resolvedBy?: Record<string, unknown> | null;
+  at: string;
+}
+
 export interface PaymentIntentView {
   id: string;
   merchantId: string;
@@ -59,6 +68,8 @@ export interface PaymentIntentView {
   display: PaymentDisplayMetadata;
   actions: PaymentActionDef[];
   metadata: Record<string, unknown> | null;
+  lastCorrection?: StatusCorrectionEntry | null;
+  statusCorrections?: StatusCorrectionEntry[];
   stateVersion: number;
   submitAttempts: number;
   graceExpiresAt: string | number | null;
@@ -128,7 +139,8 @@ export function useResolvePaymentIntent() {
   return useMutation({
     mutationFn: async (payload: {
       paymentIntentId: string;
-      decision: 'APPROVE' | 'REJECT';
+      decision: 'APPROVE' | 'REJECT' | 'UNVERIFY';
+      isCorrection?: boolean;
       expectedStateVersion?: number;
       reason?: string;
       trxId?: string;
@@ -140,6 +152,7 @@ export function useResolvePaymentIntent() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             decision: payload.decision,
+            ...(payload.isCorrection ? { isCorrection: true } : {}),
             expectedStateVersion: payload.expectedStateVersion,
             reason: payload.reason,
             trxId: payload.trxId,

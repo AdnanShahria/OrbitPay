@@ -129,8 +129,8 @@ export type ReceiptPolicy = (typeof RECEIPT_POLICIES)[number];
 export const merchants = sqliteTable('merchants', {
   id: text('id').primaryKey(), // mer_live_xxxx
   storeName: text('store_name').notNull(),
-  slug: text('slug'), // URL-friendly merchant handle (e.g. aurelia-lifestyle-bd)
-  webhookUrl: text('webhook_url').notNull(), // Third-party endpoint (e.g. https://aurelia.shop/payment/v1)
+  slug: text('slug'), // URL-friendly merchant handle (e.g. orbit-luxe-bd)
+  webhookUrl: text('webhook_url').notNull(), // Third-party endpoint (e.g. https://store.orbitsaas.cloud/payment/v1)
   webhookSecret: text('webhook_secret').notNull(), // Used for HMAC-SHA256 signature
   deviceApiKeyHash: text('device_api_key_hash').notNull(), // SHA-256 of the mobile device key
   gracePeriodMinutes: integer('grace_period_minutes').notNull().default(60),

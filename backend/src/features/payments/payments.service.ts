@@ -7,6 +7,7 @@ import {
   merchantOrders,
   merchantProjects,
   paymentIntents,
+  routerKvStore,
   smsLedger,
   verificationQueue,
   type MerchantProjectRecord,
@@ -23,6 +24,7 @@ import { parseAllowedOrigins, validateSafeWebhookUrl } from '../../shared/ssrf';
 import type { AppContextEnv, AuthType, Env } from '../../shared/types';
 import { emitMerchantRealtimeEvent } from '../realtime/realtime.service';
 import {
+  decrementWalletVolume,
   getActiveRotatedWallet,
   getAllActiveRotatedWallets,
   incrementWalletVolume,
@@ -143,6 +145,37 @@ export async function reserveUniqueCheckoutSession(
   };
 }
 
+export interface StatusCorrectionEntry {
+  fromStatus: string;
+  toStatus: string;
+  reason: string;
+  source: string;
+  resolvedBy?: Record<string, unknown> | null;
+  at: string;
+}
+
+function appendCorrectionMetadata(
+  existingMetadataJson: string | null | undefined,
+  entry: StatusCorrectionEntry
+): string {
+  let base: Record<string, unknown> = {};
+  if (existingMetadataJson) {
+    try {
+      const parsed = JSON.parse(existingMetadataJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        base = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      base = {};
+    }
+  }
+  const existing = Array.isArray(base.statusCorrections)
+    ? (base.statusCorrections as StatusCorrectionEntry[])
+    : [];
+  base.statusCorrections = [...existing.slice(-9), entry];
+  return JSON.stringify(base);
+}
+
 /**
  * Formats a PaymentIntent DB row into a clean API representation.
  */
@@ -170,6 +203,12 @@ export function formatPaymentIntentView(
   } catch {
     resolvedBy = null;
   }
+
+  const statusCorrections: StatusCorrectionEntry[] = Array.isArray(metadata?.statusCorrections)
+    ? (metadata.statusCorrections as StatusCorrectionEntry[])
+    : [];
+  const lastCorrection =
+    statusCorrections.length > 0 ? statusCorrections[statusCorrections.length - 1] : null;
 
   return {
     id: intent.id,
@@ -204,6 +243,8 @@ export function formatPaymentIntentView(
     display: parseDisplayMetadata(intent.displayJson, storeName || 'ORBIT Merchant', intent.externalRefId),
     actions: parseActionsList(intent.actionsJson),
     metadata,
+    lastCorrection,
+    statusCorrections,
     stateVersion: intent.stateVersion,
     submitAttempts: intent.submitAttempts,
     graceExpiresAt: intent.graceExpiresAt,
@@ -658,11 +699,12 @@ export async function resolvePaymentIntent(
 
   const now = new Date();
   const resolutionSource = input.resolutionSource ?? inferResolutionSource(authContext?.authType);
-  const resolvedByJson = JSON.stringify({
+  const resolvedByBase: Record<string, unknown> = {
     ...(input.resolvedBy || {}),
     ...(authContext?.userId ? { userId: authContext.userId } : {}),
     source: resolutionSource,
-  });
+  };
+  const resolvedByJson = JSON.stringify(resolvedByBase);
 
   if (input.decision === 'APPROVE') {
     if (intent.status === 'VERIFIED') {
@@ -675,6 +717,32 @@ export async function resolvePaymentIntent(
     if (intent.status === 'REFUNDED' || intent.status === 'EXPIRED') {
       throw new ConflictError(`Cannot approve payment intent in '${intent.status}' status`);
     }
+
+    const isCorrection = intent.status === 'REJECTED' || Boolean(input.isCorrection);
+    const correctionReason =
+      input.reason?.trim() ||
+      (intent.status === 'REJECTED' ? 'Admin reversed mistaken rejection' : 'Approved by admin');
+    const nextMetadataJson =
+      isCorrection && intent.status === 'REJECTED'
+        ? appendCorrectionMetadata(intent.metadataJson, {
+            fromStatus: intent.status,
+            toStatus: 'VERIFIED',
+            reason: correctionReason,
+            source: resolutionSource,
+            resolvedBy: resolvedByBase,
+            at: now.toISOString(),
+          })
+        : intent.metadataJson;
+    const effectiveResolvedByJson =
+      isCorrection && intent.status === 'REJECTED'
+        ? JSON.stringify({
+            ...resolvedByBase,
+            isCorrection: true,
+            previousStatus: intent.status,
+            correctionReason,
+            correctedAt: now.toISOString(),
+          })
+        : resolvedByJson;
 
     const normalizedTrxId = (input.trxId || intent.trxId || '').trim().toUpperCase() || null;
     let smsReconciliationState = intent.smsReconciliationState || 'NONE';
@@ -763,7 +831,9 @@ export async function resolvePaymentIntent(
         smsLedgerId: smsLedgerId ?? null,
         smsReconciliationState,
         resolutionSource,
-        resolvedByJson,
+        resolvedByJson: effectiveResolvedByJson,
+        rejectionReason: null,
+        metadataJson: nextMetadataJson,
         paidAmount: intent.paidAmount ?? intent.uniqueAmount,
         stateVersion: intent.stateVersion + 1,
         verifiedAt: intent.verifiedAt ?? now,
@@ -876,6 +946,9 @@ export async function resolvePaymentIntent(
             paidAmount: updatedIntent.paidAmount,
             matchType: updatedIntent.matchType,
             resolutionSource,
+            isCorrection,
+            previousStatus: intent.status,
+            ...(isCorrection ? { correctionReason } : {}),
             stateVersion: updatedIntent.stateVersion,
             status: 'VERIFIED',
             verifiedAt: now.getTime(),
@@ -936,7 +1009,7 @@ export async function resolvePaymentIntent(
         }),
         sendTelegramOfficeAlert(
           merchant,
-          `✅ Payment Verified [${display.appName || dispatchCtx.effective.appName}]\nRef: ${updatedIntent.externalRefId}\nAmount: ৳${updatedIntent.paidAmount ?? updatedIntent.uniqueAmount}\nTrxID: ${updatedIntent.trxId || 'Manual'}\nSource: ${resolutionSource}`,
+          `${isCorrection ? '🔁 [ADMIN CORRECTION] ' : '✅ '}Payment Verified [${display.appName || dispatchCtx.effective.appName}]\nRef: ${updatedIntent.externalRefId}\nAmount: ৳${updatedIntent.paidAmount ?? updatedIntent.uniqueAmount}\nTrxID: ${updatedIntent.trxId || 'Manual'}\nSource: ${resolutionSource}${isCorrection ? `\nReason: ${correctionReason}` : ''}`,
           dispatchCtx.project
         ),
         ...(resolvedCustomer.email && env
@@ -977,7 +1050,10 @@ export async function resolvePaymentIntent(
     };
   }
 
-  // REJECT decision
+  // REJECT / UNVERIFY decision
+  const isUnverifyFromVerified =
+    intent.status === 'VERIFIED' && (input.decision === 'UNVERIFY' || Boolean(input.isCorrection));
+
   if (intent.status === 'REJECTED') {
     const resolvedProject = await loadProjectById(db, merchant.id, intent.projectId);
     return {
@@ -985,17 +1061,56 @@ export async function resolvePaymentIntent(
       alreadyResolved: true,
     };
   }
-  if (intent.status === 'VERIFIED' || intent.status === 'REFUNDED' || intent.status === 'EXPIRED') {
+  if (intent.status === 'REFUNDED' || intent.status === 'EXPIRED') {
     throw new ConflictError(`Cannot reject payment intent in '${intent.status}' status`);
   }
+  if (intent.status === 'VERIFIED' && !isUnverifyFromVerified) {
+    throw new ConflictError(
+      "Payment intent is already VERIFIED. Pass decision='UNVERIFY' or isCorrection=true to reverse a mistaken verification."
+    );
+  }
+
+  const rejectReason =
+    input.reason?.trim() ||
+    (isUnverifyFromVerified
+      ? 'Verification reversed by admin (marked unverified)'
+      : 'Rejected during manual review');
+  const nextMetadataJson = isUnverifyFromVerified
+    ? appendCorrectionMetadata(intent.metadataJson, {
+        fromStatus: 'VERIFIED',
+        toStatus: 'REJECTED',
+        reason: rejectReason,
+        source: resolutionSource,
+        resolvedBy: resolvedByBase,
+        at: now.toISOString(),
+      })
+    : intent.metadataJson;
+  const effectiveResolvedByJson = isUnverifyFromVerified
+    ? JSON.stringify({
+        ...resolvedByBase,
+        isCorrection: true,
+        previousStatus: 'VERIFIED',
+        correctionReason: rejectReason,
+        correctedAt: now.toISOString(),
+      })
+    : resolvedByJson;
 
   const updatedRows = await db
     .update(paymentIntents)
     .set({
       status: 'REJECTED',
-      rejectionReason: input.reason || 'Rejected during manual review',
+      rejectionReason: rejectReason,
       resolutionSource,
-      resolvedByJson,
+      resolvedByJson: effectiveResolvedByJson,
+      metadataJson: nextMetadataJson,
+      ...(isUnverifyFromVerified
+        ? {
+            verifiedAt: null,
+            matchType: null,
+            smsLedgerId: null,
+            smsReconciliationState: 'NONE',
+          }
+        : {}),
       stateVersion: intent.stateVersion + 1,
       resolvedAt: now,
       updatedAt: now,
@@ -1005,7 +1120,12 @@ export async function resolvePaymentIntent(
         eq(paymentIntents.id, intent.id),
         eq(paymentIntents.merchantId, merchant.id),
         eq(paymentIntents.stateVersion, intent.stateVersion),
-        inArray(paymentIntents.status, ['OPEN', 'WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'])
+        inArray(
+          paymentIntents.status,
+          isUnverifyFromVerified
+            ? ['OPEN', 'WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED', 'VERIFIED']
+            : ['OPEN', 'WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED']
+        )
       )
     )
     .returning();
@@ -1015,7 +1135,7 @@ export async function resolvePaymentIntent(
     throw new ConflictError('Payment intent was updated concurrently');
   }
 
-  await Promise.all([
+  const cleanupTasks: Promise<unknown>[] = [
     db
       .update(verificationQueue)
       .set({
@@ -1029,7 +1149,12 @@ export async function resolvePaymentIntent(
             eq(verificationQueue.paymentIntentId, intent.id),
             eq(verificationQueue.externalOrderId, intent.externalRefId)
           ),
-          inArray(verificationQueue.status, ['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'])
+          inArray(
+            verificationQueue.status,
+            isUnverifyFromVerified
+              ? ['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED', 'MATCHED', 'MANUALLY_APPROVED']
+              : ['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED']
+          )
         )
       ),
     db
@@ -1042,7 +1167,12 @@ export async function resolvePaymentIntent(
             eq(checkoutSessions.paymentIntentId, intent.id),
             eq(checkoutSessions.externalOrderId, intent.externalRefId)
           ),
-          inArray(checkoutSessions.status, ['OPEN', 'SUBMITTED', 'ESCALATED'])
+          inArray(
+            checkoutSessions.status,
+            isUnverifyFromVerified
+              ? ['OPEN', 'SUBMITTED', 'ESCALATED', 'VERIFIED']
+              : ['OPEN', 'SUBMITTED', 'ESCALATED']
+          )
         )
       ),
     db
@@ -1054,7 +1184,60 @@ export async function resolvePaymentIntent(
           eq(merchantOrders.externalOrderId, intent.externalRefId)
         )
       ),
-  ]);
+  ];
+
+  if (isUnverifyFromVerified) {
+    if (intent.trxId) {
+      cleanupTasks.push(
+        db
+          .delete(consumedTrxIds)
+          .where(
+            and(
+              eq(consumedTrxIds.merchantId, merchant.id),
+              eq(consumedTrxIds.trxId, intent.trxId.trim().toUpperCase()),
+              eq(consumedTrxIds.paymentIntentId, intent.id)
+            )
+          )
+      );
+    }
+    if (intent.smsLedgerId) {
+      cleanupTasks.push(
+        db
+          .update(smsLedger)
+          .set({
+            status: 'UNCLAIMED',
+            matchType: null,
+            externalOrderId: null,
+            paymentIntentId: null,
+            verifiedAt: null,
+          })
+          .where(
+            and(
+              eq(smsLedger.id, intent.smsLedgerId),
+              eq(smsLedger.merchantId, merchant.id),
+              eq(smsLedger.paymentIntentId, intent.id)
+            )
+          )
+      );
+    }
+    if (intent.provider) {
+      cleanupTasks.push(
+        decrementWalletVolume(
+          db,
+          merchant.id,
+          intent.provider,
+          intent.paidAmount ?? intent.uniqueAmount
+        )
+      );
+    }
+    cleanupTasks.push(
+      db
+        .delete(routerKvStore)
+        .where(eq(routerKvStore.key, `orbit_invoice_sent:${merchant.id}:${intent.externalRefId}`))
+    );
+  }
+
+  await Promise.all(cleanupTasks);
 
   const dispatchCtx = await resolveProjectDispatchContext(
     db,
@@ -1086,6 +1269,8 @@ export async function resolvePaymentIntent(
           trxId: updatedIntent.trxId,
           reason: updatedIntent.rejectionReason,
           resolutionSource,
+          isCorrection: isUnverifyFromVerified,
+          previousStatus: intent.status,
           stateVersion: updatedIntent.stateVersion,
           status: 'REJECTED',
           rejectedAt: now.getTime(),
@@ -1110,6 +1295,7 @@ export async function resolvePaymentIntent(
       orderId: updatedIntent.externalRefId,
       status: 'REJECTED',
       reason: updatedIntent.rejectionReason,
+      isCorrection: isUnverifyFromVerified,
     },
     merchant.id,
     authContext?.ctx
@@ -1119,7 +1305,7 @@ export async function resolvePaymentIntent(
     authContext?.ctx,
     sendTelegramOfficeAlert(
       merchant,
-      `❌ Payment Rejected [${display.appName || dispatchCtx.effective.appName}]\nRef: ${updatedIntent.externalRefId}\nReason: ${updatedIntent.rejectionReason}`,
+      `${isUnverifyFromVerified ? '⚠️ [ADMIN CORRECTION] Verification Reversed' : '❌ Payment Rejected'} [${display.appName || dispatchCtx.effective.appName}]\nRef: ${updatedIntent.externalRefId}\nReason: ${updatedIntent.rejectionReason}`,
       dispatchCtx.project
     )
   );

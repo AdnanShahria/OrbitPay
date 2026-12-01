@@ -353,8 +353,8 @@ fun OrbitPaymentApp(
                         viewModel.performOrderAction(externalOrderId, action)
                     },
                     onRefreshOrders = { viewModel.refreshOrders() },
-                    onResolveIntent = { intentId, decision, expectedStateVersion, reason ->
-                        viewModel.resolvePaymentIntent(intentId, decision, expectedStateVersion, reason)
+                    onResolveIntent = { intentId, decision, expectedStateVersion, reason, isCorrection ->
+                        viewModel.resolvePaymentIntent(intentId, decision, expectedStateVersion, reason, isCorrection)
                     },
                     onTriggerIntentAction = { intentId, actionId, actionLabel ->
                         viewModel.triggerPaymentIntentAction(intentId, actionId, actionLabel)
@@ -463,8 +463,8 @@ fun OrbitPaymentApp(
                 UniversalSearchScreen(
                     dashboardState = uiState,
                     onBackClick = { navController.popBackStack() },
-                    onResolveIntent = { intentId, decision, expectedStateVersion, reason ->
-                        viewModel.resolvePaymentIntent(intentId, decision, expectedStateVersion, reason)
+                    onResolveIntent = { intentId, decision, expectedStateVersion, reason, isCorrection ->
+                        viewModel.resolvePaymentIntent(intentId, decision, expectedStateVersion, reason, isCorrection)
                     },
                     onTriggerIntentAction = { intentId, actionId, actionLabel ->
                         viewModel.triggerPaymentIntentAction(intentId, actionId, actionLabel)

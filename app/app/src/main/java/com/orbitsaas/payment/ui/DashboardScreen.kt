@@ -124,7 +124,7 @@ fun DashboardScreen(
     onClearFeedback: () -> Unit,
     onOrderAction: (externalOrderId: String, action: String) -> Unit = { _, _ -> },
     onRefreshOrders: () -> Unit = {},
-    onResolveIntent: (intentId: String, decision: String, expectedStateVersion: Int?, reason: String?) -> Unit = { _, _, _, _ -> },
+    onResolveIntent: (intentId: String, decision: String, expectedStateVersion: Int?, reason: String?, isCorrection: Boolean) -> Unit = { _, _, _, _, _ -> },
     onTriggerIntentAction: (intentId: String, actionId: String, actionLabel: String) -> Unit = { _, _, _ -> },
     onRefreshIntents: () -> Unit = {},
     onClearFocusedIntent: () -> Unit = {},
@@ -408,8 +408,11 @@ fun DashboardScreen(
         }
     }
 
-    // Payment Intent Inspector Sheet (preserves Approve/Reject, Dynamic Actions, Receipt & Admin links)
-    inspectedIntent?.let { intent ->
+    // Payment Intent Inspector Sheet (preserves Approve/Reject/Correction, Dynamic Actions, Receipt & Admin links)
+    val liveInspectedIntent = inspectedIntent?.let { current ->
+        state.paymentIntents.find { it.id == current.id } ?: current
+    }
+    liveInspectedIntent?.let { intent ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = {
@@ -477,24 +480,32 @@ fun DashboardScreen(
     }
 
     pendingApproveIntent?.let { intent ->
+        val isCorrection = intent.status.equals("REJECTED", ignoreCase = true)
         ApproveIntentDialog(
             intent = intent,
             isSubmitting = state.actionInProgressIntentId == intent.id,
             onDismiss = { pendingApproveIntent = null },
-            onConfirmApprove = {
-                onResolveIntent(intent.id, "APPROVE", intent.stateVersion, null)
+            onConfirmApprove = { note ->
+                onResolveIntent(intent.id, "APPROVE", intent.stateVersion, note, isCorrection)
                 pendingApproveIntent = null
             }
         )
     }
 
     pendingRejectIntent?.let { intent ->
+        val isUnverify = intent.status.equals("VERIFIED", ignoreCase = true)
         RejectIntentDialog(
             intent = intent,
             isSubmitting = state.actionInProgressIntentId == intent.id,
             onDismiss = { pendingRejectIntent = null },
             onConfirmReject = { reason ->
-                onResolveIntent(intent.id, "REJECT", intent.stateVersion, reason)
+                onResolveIntent(
+                    intent.id,
+                    if (isUnverify) "UNVERIFY" else "REJECT",
+                    intent.stateVersion,
+                    reason,
+                    isUnverify
+                )
                 pendingRejectIntent = null
             }
         )

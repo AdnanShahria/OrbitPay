@@ -138,7 +138,7 @@ import java.util.Locale
 fun UniversalSearchScreen(
     dashboardState: DashboardUiState,
     onBackClick: () -> Unit,
-    onResolveIntent: (intentId: String, decision: String, expectedStateVersion: Int?, reason: String?) -> Unit,
+    onResolveIntent: (intentId: String, decision: String, expectedStateVersion: Int?, reason: String?, isCorrection: Boolean) -> Unit,
     onTriggerIntentAction: (intentId: String, actionId: String, actionLabel: String) -> Unit,
     onOrderAction: (externalOrderId: String, action: String) -> Unit,
     onOpenLinksTab: () -> Unit,
@@ -614,24 +614,32 @@ fun UniversalSearchScreen(
     }
 
     pendingApproveIntent?.let { intent ->
+        val isCorrection = intent.status.equals("REJECTED", ignoreCase = true)
         ApproveIntentDialog(
             intent = intent,
             isSubmitting = dashboardState.actionInProgressIntentId == intent.id,
             onDismiss = { pendingApproveIntent = null },
-            onConfirmApprove = {
-                onResolveIntent(intent.id, "APPROVE", intent.stateVersion, null)
+            onConfirmApprove = { note ->
+                onResolveIntent(intent.id, "APPROVE", intent.stateVersion, note, isCorrection)
                 pendingApproveIntent = null
             }
         )
     }
 
     pendingRejectIntent?.let { intent ->
+        val isUnverify = intent.status.equals("VERIFIED", ignoreCase = true)
         RejectIntentDialog(
             intent = intent,
             isSubmitting = dashboardState.actionInProgressIntentId == intent.id,
             onDismiss = { pendingRejectIntent = null },
             onConfirmReject = { reason ->
-                onResolveIntent(intent.id, "REJECT", intent.stateVersion, reason)
+                onResolveIntent(
+                    intent.id,
+                    if (isUnverify) "UNVERIFY" else "REJECT",
+                    intent.stateVersion,
+                    reason,
+                    isUnverify
+                )
                 pendingRejectIntent = null
             }
         )

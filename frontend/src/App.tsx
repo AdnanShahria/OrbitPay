@@ -186,6 +186,7 @@ function AppRouter() {
   const paramStoreName =
     urlParams.get('storeName') || authMerchant?.storeName || 'ORBIT Secure Checkout';
   const paramCustomerEmail = urlParams.get('customerEmail') || undefined;
+  const paramCustomerPhone = urlParams.get('customerPhone') || undefined;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -264,6 +265,7 @@ function AppRouter() {
           amount: resolvedSessionId ? undefined : paramAmount,
           storeName: paramStoreName,
           customerEmail: paramCustomerEmail,
+          customerPhone: paramCustomerPhone,
           parentOrigin: paramOrigin,
         }}
       />
@@ -758,6 +760,9 @@ function EmbeddedCheckoutView({
     setSelectedProvider,
     activeWallet,
     activeWallets,
+    checkoutPhone,
+    useCheckoutNumber,
+    toggleUseCheckoutNumber,
     senderNumber,
     setSenderNumber,
     paidAmount,
@@ -844,6 +849,9 @@ function EmbeddedCheckoutView({
         onSelectProvider={setSelectedProvider}
         activeWallet={activeWallet}
         activeWallets={activeWallets}
+        checkoutPhone={checkoutPhone}
+        useCheckoutNumber={useCheckoutNumber}
+        onToggleUseCheckoutNumber={toggleUseCheckoutNumber}
         senderNumber={senderNumber}
         onChangeSenderNumber={setSenderNumber}
         paidAmount={paidAmount}

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -179,6 +180,8 @@ fun PaymentIntentCard(
     val (statusLabel, statusFg, statusBg) = intentStatusBadgeColors(intent.status)
     val normalizedStatus = intent.status.uppercase(Locale.US)
     val isActionable = normalizedStatus in setOf("OPEN", "WAITING_FOR_SMS", "MANUAL_REVIEW_REQUIRED")
+    val canMarkVerifiedCorrection = normalizedStatus == "REJECTED"
+    val canMarkUnverified = normalizedStatus == "VERIFIED"
     val safeAdminUrl = resolveSafeHttpUrl(intent.display.adminDeepLink, serverBaseUrl)
     val safeReceiptUrl = resolveSafeHttpUrl(intent.receiptUrl, serverBaseUrl)
     val primaryAmount = intent.paidAmount ?: intent.uniqueAmount
@@ -579,8 +582,51 @@ fun PaymentIntentCard(
                 }
             }
 
+            // Admin Correction Audit Banner (when an admin reversed a previous decision)
+            intent.lastCorrection?.let { correction ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, StatusAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    color = StatusAmberBg,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = OrbitSemanticColors.statusAmber,
+                            modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(
+                                    R.string.intent_correction_badge,
+                                    correction.fromStatus,
+                                    correction.toStatus
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OrbitSemanticColors.statusAmber
+                            )
+                            correction.reason?.takeIf { it.isNotBlank() }?.let { reason ->
+                                Text(
+                                    text = reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Action Buttons (>= 48dp touch targets)
-            val hasAnyButton = isActionable || intent.actions.isNotEmpty() || safeAdminUrl != null || safeReceiptUrl != null
+            val hasAnyButton = isActionable || canMarkVerifiedCorrection || canMarkUnverified || intent.actions.isNotEmpty() || safeAdminUrl != null || safeReceiptUrl != null
             if (hasAnyButton) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -630,6 +676,44 @@ fun PaymentIntentCard(
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
                                 text = stringResource(R.string.intent_reject),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    if (canMarkVerifiedCorrection) {
+                        OutlinedButton(
+                            onClick = onApproveClick,
+                            enabled = !isActionInProgress,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = btnShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusGreen)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.intent_mark_verified_correction),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    if (canMarkUnverified) {
+                        OutlinedButton(
+                            onClick = onRejectClick,
+                            enabled = !isActionInProgress,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = btnShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusRed)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.intent_mark_unverified),
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -741,7 +825,8 @@ fun RejectIntentDialog(
     onConfirmReject: (reason: String?) -> Unit
 ) {
     val context = LocalContext.current
-    var reason by remember(intent.id) { mutableStateOf("") }
+    val isUnverify = intent.status.equals("VERIFIED", ignoreCase = true)
+    var reason by remember(intent.id, isUnverify) { mutableStateOf("") }
     val amountText = formatBdtAmount(intent.paidAmount ?: intent.uniqueAmount)
     val friendlyName = remember(intent) { formatBusinessIntentTitle(context, intent) }
 
@@ -750,7 +835,10 @@ fun RejectIntentDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = stringResource(R.string.intent_reject_dialog_title),
+                text = stringResource(
+                    if (isUnverify) R.string.intent_unverify_dialog_title
+                    else R.string.intent_reject_dialog_title
+                ),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -759,7 +847,8 @@ fun RejectIntentDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = stringResource(
-                        R.string.intent_reject_dialog_body,
+                        if (isUnverify) R.string.intent_unverify_dialog_body
+                        else R.string.intent_reject_dialog_body,
                         friendlyName,
                         amountText
                     ),
@@ -770,7 +859,14 @@ fun RejectIntentDialog(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text(stringResource(R.string.intent_reject_reason_label)) },
-                    placeholder = { Text(stringResource(R.string.intent_reject_reason_placeholder)) },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                if (isUnverify) R.string.intent_unverify_reason_placeholder
+                                else R.string.intent_reject_reason_placeholder
+                            )
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -795,7 +891,10 @@ fun RejectIntentDialog(
                 )
             ) {
                 Text(
-                    text = stringResource(R.string.intent_reject),
+                    text = stringResource(
+                        if (isUnverify) R.string.intent_mark_unverified
+                        else R.string.intent_reject
+                    ),
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -820,9 +919,11 @@ fun ApproveIntentDialog(
     intent: PaymentIntentDto,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onConfirmApprove: () -> Unit
+    onConfirmApprove: (reason: String?) -> Unit
 ) {
     val context = LocalContext.current
+    val isCorrection = intent.status.equals("REJECTED", ignoreCase = true)
+    var note by remember(intent.id, isCorrection) { mutableStateOf("") }
     val amountText = formatBdtAmount(intent.paidAmount ?: intent.uniqueAmount)
     val friendlyName = remember(intent) { formatBusinessIntentTitle(context, intent) }
 
@@ -831,25 +932,48 @@ fun ApproveIntentDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = stringResource(R.string.intent_approve_dialog_title),
+                text = stringResource(
+                    if (isCorrection) R.string.intent_approve_correction_title
+                    else R.string.intent_approve_dialog_title
+                ),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                text = stringResource(
-                    R.string.intent_approve_dialog_body,
-                    friendlyName,
-                    amountText
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+                    text = stringResource(
+                        if (isCorrection) R.string.intent_approve_correction_body
+                        else R.string.intent_approve_dialog_body,
+                        friendlyName,
+                        amountText
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (isCorrection) {
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text(stringResource(R.string.intent_correction_note_label)) },
+                        placeholder = { Text(stringResource(R.string.intent_correction_note_placeholder)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         },
         confirmButton = {
             Button(
-                onClick = onConfirmApprove,
+                onClick = { onConfirmApprove(if (isCorrection) note.trim().ifBlank { null } else null) },
                 enabled = !isSubmitting,
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
@@ -859,7 +983,10 @@ fun ApproveIntentDialog(
                 )
             ) {
                 Text(
-                    text = stringResource(R.string.intent_approve),
+                    text = stringResource(
+                        if (isCorrection) R.string.intent_mark_verified_correction
+                        else R.string.intent_approve
+                    ),
                     style = MaterialTheme.typography.labelLarge
                 )
             }

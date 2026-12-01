@@ -98,7 +98,11 @@ const optionalNullableTrimmed = (max: number, min = 0) =>
     .transform((v) => (v == null || v === '' ? undefined : v));
 
 export const resolvePaymentSchema = z.object({
-  decision: z.enum(['APPROVE', 'REJECT']),
+  decision: z.enum(['APPROVE', 'REJECT', 'UNVERIFY']),
+  isCorrection: z
+    .boolean()
+    .nullish()
+    .transform((v) => Boolean(v)),
   expectedStateVersion: z
     .number()
     .int()

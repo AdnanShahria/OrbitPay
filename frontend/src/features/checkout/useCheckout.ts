@@ -77,6 +77,7 @@ export interface CheckoutConfig {
   orderId?: string;
   amount?: number;
   customerEmail?: string;
+  customerPhone?: string;
   storeName?: string;
   parentOrigin?: string;
   initialStep?: 1 | 2 | 3;
@@ -113,6 +114,7 @@ export interface CheckoutSessionData {
   verificationMode?: VerificationMode;
   receiptPolicy?: ReceiptPolicy;
   customerEmail?: string | null;
+  customerPhone?: string | null;
   deviceStatus?: DeviceStatusSnapshot;
   activeWallets: ActiveWallet[];
   display?: PaymentDisplayMetadata;
@@ -187,16 +189,35 @@ function postParentMessage(payload: Record<string, unknown>, targetOrigin: strin
   }
 }
 
+function normalizeCheckoutPhone(raw?: string | null): string {
+  if (!raw) return '';
+  const compact = raw.trim().replace(/[\s()-]/g, '');
+  if (!compact) return '';
+  if (compact.startsWith('+8801') && compact.length >= 14) {
+    return `0${compact.slice(4)}`;
+  }
+  if (compact.startsWith('8801') && compact.length >= 13) {
+    return `0${compact.slice(3)}`;
+  }
+  return compact;
+}
+
 export function useCheckout(config: CheckoutConfig) {
   const initialAmount = Number(config.amount) > 0 ? Number(config.amount) : 0;
   const targetOrigin = resolveTargetOrigin(config.parentOrigin);
+  const initialCheckoutPhone = normalizeCheckoutPhone(config.customerPhone);
 
   const [currentStep, setCurrentStep] = useState<CheckoutStep>('SELECT_PROVIDER');
   const [preferredStepperStep, setPreferredStepperStep] = useState<1 | 2 | 3>(
     config.initialStep ?? 1,
   );
   const [selectedProvider, setSelectedProvider] = useState<MfsProvider>('BKASH');
-  const [senderNumber, setSenderNumber] = useState('');
+  const [checkoutPhone, setCheckoutPhone] = useState<string>(initialCheckoutPhone);
+  const [useCheckoutNumber, setUseCheckoutNumber] = useState<boolean>(
+    Boolean(initialCheckoutPhone),
+  );
+  const [senderNumber, setSenderNumberState] = useState<string>(initialCheckoutPhone);
+  const senderTouchedRef = useRef(false);
   const [paidAmount, setPaidAmount] = useState(() =>
     initialAmount > 0 ? initialAmount.toFixed(2) : '',
   );
@@ -476,6 +497,9 @@ export function useCheckout(config: CheckoutConfig) {
           if (config.customerEmail?.trim()) {
             body.customerEmail = config.customerEmail.trim();
           }
+          if (config.customerPhone?.trim()) {
+            body.customerPhone = config.customerPhone.trim();
+          }
 
           const res = await fetch('/api/v1/checkout/session', {
             method: 'POST',
@@ -533,6 +557,14 @@ export function useCheckout(config: CheckoutConfig) {
           data.customerEmail.trim().toLowerCase() !== 'buyer@orbitsaas.cloud'
         ) {
           setCustomerEmail(data.customerEmail.trim());
+        }
+        const hydratedPhone = normalizeCheckoutPhone(data.customerPhone || config.customerPhone);
+        if (hydratedPhone) {
+          setCheckoutPhone(hydratedPhone);
+          if (!senderTouchedRef.current) {
+            setSenderNumberState(hydratedPhone);
+            setUseCheckoutNumber(true);
+          }
         }
 
         setPaidAmount(
@@ -903,6 +935,33 @@ export function useCheckout(config: CheckoutConfig) {
     [emitFailedOnce, emitPending, orderId, paidAmount, paymentIntentId, sessionId, trxId, uniqueAmount],
   );
 
+  const setSenderNumber = useCallback(
+    (val: string) => {
+      senderTouchedRef.current = true;
+      setSenderNumberState(val);
+      setUseCheckoutNumber(
+        Boolean(checkoutPhone && normalizeCheckoutPhone(val) === checkoutPhone),
+      );
+    },
+    [checkoutPhone],
+  );
+
+  const toggleUseCheckoutNumber = useCallback(
+    (checked: boolean) => {
+      senderTouchedRef.current = true;
+      if (checked && checkoutPhone) {
+        setUseCheckoutNumber(true);
+        setSenderNumberState(checkoutPhone);
+      } else {
+        setUseCheckoutNumber(false);
+        if (normalizeCheckoutPhone(senderNumber) === checkoutPhone) {
+          setSenderNumberState('');
+        }
+      }
+    },
+    [checkoutPhone, senderNumber],
+  );
+
   return {
     currentStep,
     setCurrentStep,
@@ -912,6 +971,9 @@ export function useCheckout(config: CheckoutConfig) {
     setSelectedProvider,
     activeWallet,
     activeWallets,
+    checkoutPhone,
+    useCheckoutNumber,
+    toggleUseCheckoutNumber,
     senderNumber,
     setSenderNumber,
     paidAmount,

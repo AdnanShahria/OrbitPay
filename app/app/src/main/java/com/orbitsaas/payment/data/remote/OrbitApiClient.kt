@@ -592,7 +592,8 @@ class OrbitApiClient(
         decision: String,
         expectedStateVersion: Int? = null,
         reason: String? = null,
-        trxId: String? = null
+        trxId: String? = null,
+        isCorrection: Boolean = false
     ): Result<ResolvePaymentData> {
         return runCatching {
             val resolvedBaseUrl = PreferencesManager.normalizeServerUrl(baseUrl)
@@ -600,6 +601,7 @@ class OrbitApiClient(
             val url = "$resolvedBaseUrl/api/v1/payments/$encodedId/resolve"
             val payload = ResolvePaymentRequest(
                 decision = decision.trim().uppercase(),
+                isCorrection = if (isCorrection) true else null,
                 expectedStateVersion = expectedStateVersion,
                 resolutionSource = "ORBIT_ANDROID",
                 reason = reason?.trim()?.ifBlank { null },

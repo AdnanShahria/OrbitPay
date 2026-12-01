@@ -448,7 +448,7 @@ export function MerchantSettings({
                   label="Business / App display name"
                   value={storeName}
                   onChange={setStoreName}
-                  placeholder="e.g. Aurelia Lifestyle BD"
+                  placeholder="e.g. Orbit Lifestyle BD"
                   isRequired
                   isDisabled={readOnlyLocked}
                 />
@@ -457,7 +457,7 @@ export function MerchantSettings({
                   label="Payment Link Handle (Slug)"
                   value={merchantSlug}
                   onChange={(val) => setMerchantSlug(val.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
-                  placeholder="e.g. aurelia-bd"
+                  placeholder="e.g. orbit-store"
                   hint={`payment.orbitsaas.cloud/${merchantSlug || 'your-brand'}/slug`}
                   inputClassName="font-mono"
                   isDisabled={readOnlyLocked}
@@ -793,9 +793,9 @@ export function MerchantSettings({
                       variant="secondary"
                       size="xs"
                       disabled={readOnlyLocked}
-                      onClick={() => setWebhookUrl('https://aurelia.shop/payment/v1')}
+                      onClick={() => setWebhookUrl('https://store.orbitsaas.cloud/payment/v1')}
                     >
-                      aurelia.shop/payment/v1
+                      store.orbitsaas.cloud/payment/v1
                     </Button>
                   </div>
                 </div>

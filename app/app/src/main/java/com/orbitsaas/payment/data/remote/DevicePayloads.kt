@@ -351,6 +351,15 @@ data class PaymentCustomerDto(
 )
 
 @Serializable
+data class StatusCorrectionDto(
+    val fromStatus: String = "",
+    val toStatus: String = "",
+    val reason: String? = null,
+    val source: String? = null,
+    val at: String? = null
+)
+
+@Serializable
 data class PaymentIntentDto(
     val id: String = "",
     val merchantId: String = "",
@@ -380,6 +389,7 @@ data class PaymentIntentDto(
     val display: PaymentDisplayDto = PaymentDisplayDto(),
     val actions: List<DynamicPaymentActionDto> = emptyList(),
     val metadata: Map<String, JsonElement>? = null,
+    val lastCorrection: StatusCorrectionDto? = null,
     val stateVersion: Int = 1,
     val submitAttempts: Int = 0,
     val graceExpiresAt: String? = null,
@@ -401,6 +411,7 @@ data class PaymentIntentsListData(
 @Serializable
 data class ResolvePaymentRequest(
     val decision: String,
+    val isCorrection: Boolean? = null,
     val expectedStateVersion: Int? = null,
     val resolutionSource: String = "ORBIT_ANDROID",
     val reason: String? = null,

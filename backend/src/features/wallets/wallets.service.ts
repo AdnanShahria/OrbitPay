@@ -757,6 +757,52 @@ export async function incrementWalletVolume(
 }
 
 /**
+ * Safely decrements monthly volume when an admin reverses a mistaken verification.
+ * Floors volume at 0 so counters never become negative.
+ */
+export async function decrementWalletVolume(
+  db: AppDb,
+  merchantId: string,
+  provider: MfsProvider,
+  amount: number,
+  walletNumber?: string,
+  options?: { env?: Env }
+): Promise<void> {
+  if (!Number.isFinite(amount) || amount <= 0) return;
+
+  let targetWallet: MerchantWalletRecord | null = null;
+  if (walletNumber) {
+    const normalized = sanitizePhoneNumber(walletNumber, provider);
+    const match = await db
+      .select()
+      .from(merchantWallets)
+      .where(
+        and(
+          eq(merchantWallets.merchantId, merchantId),
+          eq(merchantWallets.provider, provider),
+          eq(merchantWallets.walletNumber, normalized)
+        )
+      )
+      .limit(1);
+    targetWallet = match[0] || null;
+  }
+
+  if (!targetWallet) {
+    targetWallet = await getActiveRotatedWallet(db, merchantId, provider, options?.env);
+  }
+
+  if (!targetWallet) return;
+
+  const nextVolume = Math.max(0, Number(targetWallet.currentMonthVolume || 0) - amount);
+  await db
+    .update(merchantWallets)
+    .set({
+      currentMonthVolume: nextVolume,
+    })
+    .where(eq(merchantWallets.id, targetWallet.id));
+}
+
+/**
  * Synchronizes MFS SIM wallets pushed from a connected storefront or portal.
  * Validates and normalizes numbers, supports multiple accounts per provider with
  * 250k safe limit & 300k hard limit, optionally prunes deleted storefront accounts,
