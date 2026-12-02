@@ -4,6 +4,11 @@ import { otpCodes, type MerchantRecord } from '../../db/schema';
 import { routeEmail } from '../../router/email';
 import { routeSmsOrPush } from '../../router/sms';
 import { generateSecureToken, signHmacSha256, verifyHmacSha256 } from '../../shared/crypto';
+import {
+  appendOrbitEmailBrandingText,
+  escapeHtml,
+  renderOrbitEmailBrandingHtml,
+} from '../../shared/email-branding';
 import { AppError, BadRequestError, ValidationError } from '../../shared/errors';
 import type { Env } from '../../shared/types';
 import type { SendOtpInput, VerifyOtpInput } from './otp.schema';
@@ -20,15 +25,6 @@ export interface SendOtpResult {
   provider: string;
   channel: 'SMS' | 'EMAIL' | 'DEV';
   devCode?: string;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 export interface VerifyOtpResult {
@@ -176,13 +172,21 @@ export async function sendOtp(
   let lastDispatchError = smsRes.error;
 
   if (!dispatched && input.email) {
+    const safeStore = escapeHtml(merchant.storeName?.trim() || 'Orbit Pay');
+    const otpHtml = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e4e4e7; border-radius: 14px; background: #ffffff; color: #09090b;">
+        <div style="font-size: 13px; font-weight: 600; color: #71717a; margin-bottom: 8px;">${safeStore}</div>
+        <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #09090b;">${escapeHtml(message)}</p>${renderOrbitEmailBrandingHtml('block')}
+      </div>
+    `.trim();
+
     const emailRes = await routeEmail(
       env,
       {
         to: input.email,
         subject: `${merchant.storeName} Verification Code`,
-        text: message,
-        html: `<p>${escapeHtml(message)}</p>`,
+        text: appendOrbitEmailBrandingText(message),
+        html: otpHtml,
         storeName: merchant.storeName?.trim() || 'Orbit Pay',
         channel: 'auth',
       },

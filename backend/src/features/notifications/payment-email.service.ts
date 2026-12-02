@@ -2,6 +2,11 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
 import { checkoutSessions, merchantOrders, routerKvStore } from '../../db/schema';
 import { routeEmail } from '../../router/email';
+import {
+  appendOrbitEmailBrandingText,
+  escapeHtml,
+  renderOrbitEmailBrandingHtml,
+} from '../../shared/email-branding';
 import type { Env } from '../../shared/types';
 
 const PLACEHOLDER_EMAIL = 'buyer@orbitsaas.cloud';
@@ -174,15 +179,6 @@ export async function resolveCustomerEmailForOrder(
   }
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function formatBdt(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const isWhole = Math.abs(safe - Math.round(safe)) < 0.005;
@@ -321,7 +317,7 @@ function renderMinimalReceiptEmail(params: {
             <td style="padding:14px 28px;background-color:#FAFAFA;border-top:1px solid #E4E4E7;font-size:11px;line-height:16px;color:#71717A;">
               ${escapeHtml(storeName)} · ${escapeHtml(timestamp)}
             </td>
-          </tr>
+          </tr>${renderOrbitEmailBrandingHtml('table-row')}
         </table>
       </td>
     </tr>
@@ -329,14 +325,16 @@ function renderMinimalReceiptEmail(params: {
 </body>
 </html>`;
 
-  const text = [
-    invoiceId,
-    '',
-    subtitle,
-    '',
-    ...rows.map(([label, value]) => `${label}: ${value}`),
-    `Time: ${timestamp}`,
-  ].join('\n');
+  const text = appendOrbitEmailBrandingText(
+    [
+      invoiceId,
+      '',
+      subtitle,
+      '',
+      ...rows.map(([label, value]) => `${label}: ${value}`),
+      `Time: ${timestamp}`,
+    ].join('\n')
+  );
 
   return { subject, html, text };
 }

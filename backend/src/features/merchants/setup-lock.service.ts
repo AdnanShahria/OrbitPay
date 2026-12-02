@@ -11,6 +11,11 @@ import {
   verifyJwt,
 } from '../../shared/crypto';
 import { AppError, BadRequestError } from '../../shared/errors';
+import {
+  appendOrbitEmailBrandingText,
+  escapeHtml,
+  renderOrbitEmailBrandingHtml,
+} from '../../shared/email-branding';
 import { resolveJwtSecret } from '../../shared/middleware';
 import type { AppContextEnv, Env } from '../../shared/types';
 
@@ -76,15 +81,6 @@ function generateSixDigitOtp(): string {
 
 function resolveOtpPepper(env: Env): string {
   return env.ENCRYPTION_PEPPER || env.JWT_SECRET || 'orbit_dev_setup_lock_pepper';
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 /**
@@ -155,7 +151,9 @@ export async function requestSetupUnlockOtp(
 
   const safeStore = escapeHtml(merchant.storeName || 'ORBIT Store');
   const safeId = escapeHtml(merchant.id);
-  const textBody = `ORBIT Pay Setup Unlock OTP for ${merchant.storeName} (${merchant.id}): ${code}. Valid for 10 minutes. Do not share this code.`;
+  const textBody = appendOrbitEmailBrandingText(
+    `ORBIT Pay Setup Unlock OTP for ${merchant.storeName} (${merchant.id}): ${code}. Valid for 10 minutes. Do not share this code.`
+  );
   const htmlBody = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e4e4e7; border-radius: 14px; background: #ffffff; color: #09090b;">
       <h2 style="margin: 0 0 8px; font-size: 18px;">ORBIT Pay Setup Unlock Code</h2>
@@ -167,7 +165,7 @@ export async function requestSetupUnlockOtp(
       </div>
       <p style="margin: 16px 0 0; color: #71717a; font-size: 12px;">
         This code expires in 10 minutes. If you did not request this, keep the setup hub locked.
-      </p>
+      </p>${renderOrbitEmailBrandingHtml('block')}
     </div>
   `.trim();
 
