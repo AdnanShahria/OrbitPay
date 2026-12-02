@@ -35,6 +35,7 @@ export interface Env {
   ORBITMAIL_API_KEY?: string;
   ORBITMAIL_URL?: string;
   ORBITMAIL_FROM?: string;
+  ORBITMAIL_DEFAULT_SENDER_NAME?: string;
   RESEND_API_KEY?: string;
   BREVO_API_KEY?: string;
   SENDPULSE_CLIENT_ID?: string;

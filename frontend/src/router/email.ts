@@ -5,6 +5,8 @@ import {
   type RouterDispatchResponse,
 } from './client';
 
+export type EmailChannel = 'default' | 'notification' | 'payment' | 'auth' | 'support';
+
 export interface SendEmailInput {
   to: string | string[];
   subject: string;
@@ -12,6 +14,9 @@ export interface SendEmailInput {
   text?: string;
   from?: string;
   fromName?: string;
+  senderName?: string;
+  channel?: EmailChannel;
+  storeName?: string;
   replyTo?: string;
   preferredProvider?:
     | 'orbitmail'

@@ -438,7 +438,8 @@ export async function notifyPaymentSubmittedEmail(
         subject,
         html,
         text,
-        fromName: 'Orbit Pay',
+        storeName: params.storeName?.trim() || 'Orbit Pay',
+        channel: 'payment',
         preferredProvider: 'orbitmail',
       },
       {
@@ -505,7 +506,8 @@ export async function notifyPaymentVerifiedInvoiceEmail(
         subject,
         html,
         text,
-        fromName: 'Orbit Pay',
+        storeName: params.storeName?.trim() || 'Orbit Pay',
+        channel: 'payment',
         preferredProvider: 'orbitmail',
       },
       {

@@ -15,6 +15,9 @@ import type {
 
 export const DEFAULT_ORBITMAIL_URL = 'https://mail.orbitsaas.cloud/api/v1/send';
 export const DEFAULT_ORBITMAIL_FROM = 'contact@mail.orbitsaas.cloud';
+export const DEFAULT_ORBITMAIL_SENDER_NAME = 'Orbit Pay';
+
+export type EmailChannel = 'default' | 'notification' | 'payment' | 'auth' | 'support';
 
 export const DEFAULT_EMAIL_PROVIDERS: readonly EmailProviderId[] = [
   'orbitmail',
@@ -35,6 +38,9 @@ export interface EmailSendRequest {
   text?: string;
   from?: string;
   fromName?: string;
+  senderName?: string;
+  channel?: EmailChannel;
+  storeName?: string;
   replyTo?: string;
   preferredProvider?: EmailProviderId;
 }
@@ -68,6 +74,12 @@ function resolveOrbitMailConfig(env?: Partial<Env>) {
     apiKey: env?.ORBITMAIL_API_KEY || procEnv?.ORBITMAIL_API_KEY || '',
     url: env?.ORBITMAIL_URL || procEnv?.ORBITMAIL_URL || DEFAULT_ORBITMAIL_URL,
     from: env?.ORBITMAIL_FROM || procEnv?.ORBITMAIL_FROM || DEFAULT_ORBITMAIL_FROM,
+    defaultSenderName:
+      env?.ORBITMAIL_DEFAULT_SENDER_NAME ||
+      env?.EMAIL_FROM_NAME ||
+      procEnv?.ORBITMAIL_DEFAULT_SENDER_NAME ||
+      procEnv?.EMAIL_FROM_NAME ||
+      DEFAULT_ORBITMAIL_SENDER_NAME,
   };
 }
 
@@ -80,18 +92,49 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function extractEmailAddress(value: string): string {
+  const match = String(value || '').trim().match(/<([^>]+)>$/);
+  return (match ? match[1] : String(value || '')).trim();
+}
+
 function sanitizeDisplayName(name?: string): string {
   return String(name || '').replace(/["\r\n<>]/g, '').trim();
 }
 
+export function formatCustomSender(
+  senderName?: string,
+  baseFrom?: string
+): string {
+  const procEnv = readProcessEnv();
+  const address = extractEmailAddress(
+    baseFrom || procEnv?.ORBITMAIL_FROM || DEFAULT_ORBITMAIL_FROM
+  );
+  const fallbackName =
+    procEnv?.ORBITMAIL_DEFAULT_SENDER_NAME ||
+    procEnv?.EMAIL_FROM_NAME ||
+    DEFAULT_ORBITMAIL_SENDER_NAME;
+  const cleanName = sanitizeDisplayName(senderName ?? fallbackName);
+  return cleanName ? `"${cleanName}" <${address}>` : address;
+}
+
+export function resolveProjectSenderName(
+  storeOrProjectName: string,
+  channel: EmailChannel = 'default',
+  customSenderName?: string
+): string {
+  const cleanCustom = sanitizeDisplayName(customSenderName);
+  if (cleanCustom) return cleanCustom;
+  const procEnv = readProcessEnv();
+  const base =
+    sanitizeDisplayName(storeOrProjectName) ||
+    sanitizeDisplayName(procEnv?.ORBITMAIL_DEFAULT_SENDER_NAME) ||
+    DEFAULT_ORBITMAIL_SENDER_NAME;
+  if (channel === 'default') return base;
+  return `${base}_${channel}`;
+}
+
 function formatFromHeader(rawFrom: string, fromName?: string): string {
-  const trimmedFrom = String(rawFrom || '').trim();
-  if (!trimmedFrom) return trimmedFrom;
-  if (trimmedFrom.includes('<') && trimmedFrom.includes('>')) {
-    return trimmedFrom;
-  }
-  const cleanName = sanitizeDisplayName(fromName);
-  return cleanName ? `"${cleanName}" <${trimmedFrom}>` : trimmedFrom;
+  return formatCustomSender(fromName, rawFrom);
 }
 
 async function postToOrbitMail(opts: {
@@ -102,6 +145,7 @@ async function postToOrbitMail(opts: {
   subject: string;
   html: string;
   text?: string;
+  replyTo?: string;
 }): Promise<Response> {
   return fetch(opts.url, {
     method: 'POST',
@@ -115,6 +159,7 @@ async function postToOrbitMail(opts: {
       subject: opts.subject,
       html: opts.html,
       ...(opts.text ? { text: opts.text } : {}),
+      ...(opts.replyTo?.trim() ? { reply_to: opts.replyTo.trim() } : {}),
     }),
     signal: AbortSignal.timeout(10000),
   });
@@ -124,6 +169,13 @@ function normalizeEmailPayload(env: Env, req: EmailSendRequest): NormalizedEmail
   const toList = (Array.isArray(req.to) ? req.to : [req.to])
     .map((addr) => addr.trim())
     .filter(Boolean);
+  const defaultName =
+    env.ORBITMAIL_DEFAULT_SENDER_NAME || env.EMAIL_FROM_NAME || DEFAULT_ORBITMAIL_SENDER_NAME;
+  const resolvedName = resolveProjectSenderName(
+    req.storeName || defaultName,
+    req.channel || 'default',
+    req.senderName || req.fromName
+  );
 
   return {
     toList,
@@ -131,8 +183,10 @@ function normalizeEmailPayload(env: Env, req: EmailSendRequest): NormalizedEmail
     html: req.html,
     text: req.text,
     explicitFrom: req.from,
-    fromEmail: req.from || env.EMAIL_FROM || env.ORBITMAIL_FROM || DEFAULT_ORBITMAIL_FROM,
-    fromName: req.fromName || env.EMAIL_FROM_NAME || 'Orbit Pay',
+    fromEmail: extractEmailAddress(
+      req.from || env.ORBITMAIL_FROM || env.EMAIL_FROM || DEFAULT_ORBITMAIL_FROM
+    ),
+    fromName: resolvedName,
     replyTo: req.replyTo,
   };
 }
@@ -240,6 +294,7 @@ const EMAIL_ADAPTERS: Record<string, ProviderAdapter<NormalizedEmailPayload, Ema
         subject: payload.subject,
         html,
         text: payload.text,
+        replyTo: payload.replyTo,
       });
 
       if (!res.ok) {
@@ -623,22 +678,36 @@ export async function sendEmail(
     subject,
     html,
     fromName,
+    senderName,
+    channel = 'default',
+    storeName,
+    replyTo,
   }: {
     to: string | string[];
     subject: string;
     html: string;
     fromName?: string;
+    senderName?: string;
+    channel?: EmailChannel;
+    storeName?: string;
+    replyTo?: string;
   },
   env?: Partial<Env>
 ): Promise<{ id?: string; [key: string]: unknown }> {
   const config = resolveOrbitMailConfig(env);
+  const displayName = resolveProjectSenderName(
+    storeName || config.defaultSenderName,
+    channel,
+    senderName || fromName
+  );
   const res = await postToOrbitMail({
     url: config.url,
     apiKey: config.apiKey,
-    from: formatFromHeader(config.from, fromName || env?.EMAIL_FROM_NAME || 'Orbit Pay'),
+    from: formatCustomSender(displayName, config.from),
     to: Array.isArray(to) ? to : [to],
     subject,
     html,
+    replyTo,
   });
 
   if (!res.ok) {

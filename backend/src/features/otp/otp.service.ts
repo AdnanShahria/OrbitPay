@@ -183,7 +183,8 @@ export async function sendOtp(
         subject: `${merchant.storeName} Verification Code`,
         text: message,
         html: `<p>${escapeHtml(message)}</p>`,
-        fromName: 'Orbit Pay',
+        storeName: merchant.storeName?.trim() || 'Orbit Pay',
+        channel: 'auth',
       },
       {
         db,

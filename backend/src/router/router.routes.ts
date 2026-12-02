@@ -80,6 +80,9 @@ const sendEmailSchema = z.object({
   text: z.string().max(200_000).optional(),
   from: z.string().email().optional(),
   fromName: z.string().max(120).optional(),
+  senderName: z.string().max(120).optional(),
+  channel: z.enum(['default', 'notification', 'payment', 'auth', 'support']).optional(),
+  storeName: z.string().max(120).optional(),
   replyTo: z.string().email().optional(),
   preferredProvider: z
     .enum([
