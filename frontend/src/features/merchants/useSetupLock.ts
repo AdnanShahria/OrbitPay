@@ -26,6 +26,7 @@ export interface RequestSetupOtpResponse {
 export interface VerifySetupOtpResponse {
   unlockToken: string;
   expiresAt: string;
+  emailHint?: string;
 }
 
 function clearSetupUnlockStorage(): void {
@@ -98,6 +99,7 @@ export function useSetupLock() {
   );
 
   const lockNow = useCallback(() => {
+    void queryClient.cancelQueries({ queryKey: SETUP_LOCK_QUERY_KEY });
     clearSetupUnlockStorage();
     setUnlockToken(null);
     setExpiresAt(null);
@@ -112,7 +114,10 @@ export function useSetupLock() {
   const statusQuery = useQuery<SetupLockStatusResponse>({
     queryKey: SETUP_LOCK_QUERY_KEY,
     queryFn: async () => {
-      const headers = getSetupLockHeaders();
+      const sentToken = getSetupUnlockToken();
+      const headers: Record<string, string> = sentToken
+        ? { 'X-Setup-Unlock-Token': sentToken }
+        : {};
       const res = await authFetch('/api/v1/merchants/setup-lock/status', {
         headers,
       });
@@ -121,24 +126,35 @@ export function useSetupLock() {
         'Failed to fetch setup lock status',
       );
       const serverLocked = data.isLocked ?? data.locked;
-      if (headers['X-Setup-Unlock-Token'] && serverLocked === true) {
-        clearSetupUnlockStorage();
+
+      // Only revoke local unlock state if the token we actually sent was rejected by the server.
+      // Never wipe a newer token that verifyOtp stored while an older status fetch was in flight.
+      if (sentToken && serverLocked === true) {
+        if (getSetupUnlockToken() === sentToken) {
+          clearSetupUnlockStorage();
+          setUnlockToken(null);
+          setExpiresAt(null);
+        }
+        return data;
       }
+
+      if (!sentToken) {
+        const newerToken = getSetupUnlockToken();
+        if (newerToken) {
+          return {
+            locked: false,
+            isLocked: false,
+            emailHint: data.emailHint ?? DEFAULT_SETUP_EMAIL_HINT,
+            expiresAt: getStoredSetupUnlockExpiry(),
+          };
+        }
+      }
+
       return data;
     },
     enabled: Boolean(getAuthToken()),
     staleTime: 15_000,
   });
-
-  // Sync local token state if the server explicitly rejected a stored token or it expired
-  useEffect(() => {
-    const serverLocked = statusQuery.data?.isLocked ?? statusQuery.data?.locked;
-    if (serverLocked === true && unlockToken) {
-      clearSetupUnlockStorage();
-      setUnlockToken(null);
-      setExpiresAt(null);
-    }
-  }, [statusQuery.data, unlockToken]);
 
   // Automatically re-lock when the sessionStorage expiry timestamp elapses
   useEffect(() => {
@@ -185,10 +201,17 @@ export function useSetupLock() {
       );
     },
     onSuccess: (data) => {
+      void queryClient.cancelQueries({ queryKey: SETUP_LOCK_QUERY_KEY });
       saveSetupUnlockSession(data.unlockToken, data.expiresAt);
       setUnlockToken(data.unlockToken);
       setExpiresAt(data.expiresAt);
-      queryClient.invalidateQueries({ queryKey: SETUP_LOCK_QUERY_KEY });
+      queryClient.setQueryData<SetupLockStatusResponse>(SETUP_LOCK_QUERY_KEY, (prev) => ({
+        locked: false,
+        isLocked: false,
+        emailHint: data.emailHint ?? prev?.emailHint ?? DEFAULT_SETUP_EMAIL_HINT,
+        expiresAt: data.expiresAt,
+      }));
+      void queryClient.invalidateQueries({ queryKey: SETUP_LOCK_QUERY_KEY });
     },
   });
 

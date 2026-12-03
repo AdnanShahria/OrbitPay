@@ -69,6 +69,12 @@ app.use('/api/v1/auth/*', async (c, next) => {
   c.header('Pragma', 'no-cache');
   c.header('Expires', '0');
 });
+app.use('/api/v1/merchants/*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  c.header('Pragma', 'no-cache');
+  c.header('Expires', '0');
+});
 
 // 3. Global Error Handling
 app.onError(errorHandler);
