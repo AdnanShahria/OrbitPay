@@ -1,6 +1,6 @@
 import { useState, useId } from 'react';
 import { Card, CardContent } from '@/components/base/card/card';
-import { Button } from '@/components/base/buttons/button';
+import { Button, ButtonLink } from '@/components/base/buttons/button';
 import { Input } from '@/components/base/input/input';
 import { Chip } from '@/components/base/badges/chip';
 import { toast } from '@/components/base/toast/toast';
@@ -8,6 +8,7 @@ import { useRotateWebhookSecret } from '@/features/merchants/useMerchant';
 import {
   RiFileCopyLine,
   RiCheckLine,
+  RiDownloadLine,
   RiQrCodeLine,
   RiSmartphoneLine,
   RiKey2Line,
@@ -94,17 +95,30 @@ export function DevicePairingQR({
             </div>
           </div>
 
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={readOnlyLocked}
-            onClick={handleRotateKey}
-            isLoading={rotateKeyMutation.isPending}
-            leadingIcon={RiRefreshLine}
-            className="min-h-11 sm:min-h-10 shrink-0"
-          >
-            Rotate device key
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <ButtonLink
+              href="/download"
+              target="_blank"
+              rel="noreferrer"
+              variant="secondary"
+              size="small"
+              leadingIcon={RiDownloadLine}
+              className="min-h-11 sm:min-h-10"
+            >
+              Download APK
+            </ButtonLink>
+            <Button
+              variant="secondary"
+              size="small"
+              disabled={readOnlyLocked}
+              onClick={handleRotateKey}
+              isLoading={rotateKeyMutation.isPending}
+              leadingIcon={RiRefreshLine}
+              className="min-h-11 sm:min-h-10"
+            >
+              Rotate device key
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

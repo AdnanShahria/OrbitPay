@@ -114,6 +114,7 @@ import com.orbitsaas.payment.ui.theme.StatusRed
 import com.orbitsaas.payment.ui.theme.StatusRedBg
 import com.orbitsaas.payment.ui.viewmodel.DiagnosticsUiState
 import com.orbitsaas.payment.ui.viewmodel.DiagnosticsViewModel
+import com.orbitsaas.payment.util.OemBackgroundHelper
 import com.orbitsaas.payment.util.SimNumberSource
 import com.orbitsaas.payment.util.SimSlotInfo
 import java.util.Locale
@@ -282,6 +283,7 @@ fun DiagnosticsScreen(
                             }
                     },
                     onStartForegroundService = { viewModel.startForegroundService() },
+                    onOpenAutoStartSettings = { OemBackgroundHelper.openAutoStartOrBackgroundSettings(context) },
                     onReconnectWebSocket = { viewModel.reconnectPushWebSocket() },
                     onRefreshFcmToken = { viewModel.refreshFcmToken() }
                 )
@@ -1052,6 +1054,7 @@ private fun HealthChecklistCard(
     onOpenListenerSettings: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onStartForegroundService: () -> Unit,
+    onOpenAutoStartSettings: () -> Unit,
     onReconnectWebSocket: () -> Unit,
     onRefreshFcmToken: () -> Unit
 ) {
@@ -1128,13 +1131,29 @@ private fun HealthChecklistCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
 
             ChecklistRow(
+                title = stringResource(R.string.diag_check_autostart),
+                subtitle = stringResource(R.string.diag_check_autostart_desc),
+                healthy = false,
+                isWarning = false,
+                neutral = true,
+                actionLabel = stringResource(R.string.diag_action_autostart),
+                onAction = onOpenAutoStartSettings
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+            val fgHealthy = state.foregroundServiceRunning || !state.foregroundServiceEnabled
+            val fgSubtitle = when {
+                state.foregroundServiceRunning -> stringResource(R.string.diag_check_fg_running)
+                !state.foregroundServiceEnabled -> stringResource(R.string.diag_check_fg_quiet_mode)
+                else -> stringResource(R.string.diag_check_fg_stopped)
+            }
+            ChecklistRow(
                 title = stringResource(R.string.diag_check_fg_service),
-                subtitle = stringResource(
-                    if (state.foregroundServiceRunning) R.string.diag_check_fg_running else R.string.diag_check_fg_stopped
-                ),
-                healthy = state.foregroundServiceRunning,
-                isWarning = true,
-                actionLabel = if (!state.foregroundServiceRunning && state.isConfigured) {
+                subtitle = fgSubtitle,
+                healthy = fgHealthy,
+                isWarning = state.foregroundServiceEnabled && !state.foregroundServiceRunning,
+                actionLabel = if (!state.foregroundServiceRunning && state.foregroundServiceEnabled && state.isConfigured) {
                     stringResource(R.string.diag_action_start)
                 } else {
                     null

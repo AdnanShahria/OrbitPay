@@ -15,6 +15,7 @@ import { PaymentLinksManager } from '@/features/payment-links/PaymentLinksManage
 import { PublicPaymentLinkPage } from '@/features/payment-links/PublicPaymentLinkPage';
 import { AuthProvider, useAuth } from '@/features/auth/useAuth';
 import { MerchantLoginScreen } from '@/features/auth/MerchantLoginScreen';
+import { AppDownloadPage } from '@/features/releases/AppDownloadPage';
 import { CheckoutModal } from '@/features/checkout/CheckoutModal';
 import { CheckoutDisplayHeader } from '@/features/checkout/CheckoutDisplayHeader';
 import { CheckoutStepper } from '@/features/checkout/CheckoutStepper';
@@ -99,7 +100,9 @@ export function App() {
 function AppRouter() {
   const { merchant: authMerchant, isLoading: authLoading } = useAuth();
 
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/',
+  );
   const urlParams = new URLSearchParams(
     typeof window !== 'undefined' ? window.location.search : '',
   );
@@ -119,6 +122,7 @@ function AppRouter() {
     'auth',
     'static',
     'app',
+    'download',
   ]);
   const legacyLinkMatch = pathname.match(/^\/l\/([^/]+)\/?$/);
   const merchantLinkMatch = pathname.match(/^\/([^/]+)\/([^/]+)\/?$/);
@@ -177,6 +181,11 @@ function AppRouter() {
     urlParams.get('admin') === 'true';
 
   const [isAdminMode, setIsAdminMode] = useState<boolean>(checkIsAdmin);
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  const isDownloadPage =
+    normalizedPath === '/download' ||
+    normalizedPath === '/app' ||
+    window.location.hash === '#download';
 
   const DEFAULT_MERCHANT_ID = 'mer_live_fb8eb757cceb7c35';
   const paramMerchantId = urlParams.get('merchantId') || '';
@@ -194,13 +203,16 @@ function AppRouter() {
         e.preventDefault();
         setIsAdminMode((prev) => {
           const next = !prev;
-          window.history.pushState({}, '', next ? '/admin' : '/');
+          const nextPath = next ? '/admin' : '/';
+          window.history.pushState({}, '', nextPath);
+          setPathname(nextPath);
           return next;
         });
       }
     };
 
     const handlePopState = () => {
+      setPathname(window.location.pathname);
       setIsAdminMode(checkIsAdmin());
     };
 
@@ -214,9 +226,14 @@ function AppRouter() {
     };
   }, []);
 
+  const navigateTo = (targetPath: string) => {
+    window.history.pushState({}, '', targetPath);
+    setPathname(targetPath);
+    setIsAdminMode(targetPath.startsWith('/admin'));
+  };
+
   const enterAdminMode = () => {
-    setIsAdminMode(true);
-    window.history.pushState({}, '', '/admin');
+    navigateTo('/admin');
   };
 
   // 1. Public Payment Link Route (/:merchantSlug/:slug or /l/:slug)
@@ -229,14 +246,16 @@ function AppRouter() {
     );
   }
 
+  // 1b. Public Android Companion APK Download Page (/download or /app)
+  if (isDownloadPage) {
+    return <AppDownloadPage onBackToLogin={() => navigateTo('/')} />;
+  }
+
   // 2. Hidden Multi-Tenant Central Hub Admin Panel (/admin)
   if (isAdminMode) {
     return (
       <AdminDashboard
-        onExit={() => {
-          setIsAdminMode(false);
-          window.history.pushState({}, '', '/');
-        }}
+        onExit={() => navigateTo('/')}
       />
     );
   }
@@ -273,10 +292,21 @@ function AppRouter() {
   }
 
   // 4. Authenticated Merchant Portal
-  return <MerchantPortalGate onEnterAdmin={enterAdminMode} />;
+  return (
+    <MerchantPortalGate
+      onEnterAdmin={enterAdminMode}
+      onOpenDownload={() => navigateTo('/download')}
+    />
+  );
 }
 
-function MerchantPortalGate({ onEnterAdmin }: { onEnterAdmin: () => void }) {
+function MerchantPortalGate({
+  onEnterAdmin,
+  onOpenDownload,
+}: {
+  onEnterAdmin: () => void;
+  onOpenDownload: () => void;
+}) {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
@@ -291,7 +321,12 @@ function MerchantPortalGate({ onEnterAdmin }: { onEnterAdmin: () => void }) {
   }
 
   if (!isAuthenticated) {
-    return <MerchantLoginScreen onEnterAdmin={onEnterAdmin} />;
+    return (
+      <MerchantLoginScreen
+        onEnterAdmin={onEnterAdmin}
+        onOpenDownload={onOpenDownload}
+      />
+    );
   }
 
   return <AuthenticatedMerchantPortal onEnterAdmin={onEnterAdmin} />;

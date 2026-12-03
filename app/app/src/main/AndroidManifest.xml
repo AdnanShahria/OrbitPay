@@ -78,11 +78,16 @@
             </intent-filter>
         </receiver>
 
-        <!-- Sticky Persistent Foreground Service -->
+        <!-- Sticky Persistent Foreground Service (Opt-in Always-On Mode) -->
         <service
             android:name=".service.StickyForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Silent 3.5h Background Watchdog Receiver (No Notification) -->
+        <receiver
+            android:name=".service.SilentWatchdogReceiver"
+            android:exported="false" />
 
         <!-- Notification Listener Service for Fallback App Push Ingestion -->
         <service

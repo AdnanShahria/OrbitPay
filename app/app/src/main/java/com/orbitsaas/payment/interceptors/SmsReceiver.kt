@@ -12,6 +12,7 @@ import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.local.SmsEntity
 import com.orbitsaas.payment.interceptors.parsers.MfsParser
 import com.orbitsaas.payment.interceptors.parsers.ParseOutcome
+import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.SyncWorker
 import com.orbitsaas.payment.util.SimSlotReader
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,7 @@ class SmsReceiver : BroadcastReceiver() {
                             val rowId = database.smsDao().insertSms(entity)
                             if (rowId > 0) {
                                 Log.d(TAG, "Saved transaction to Room DB (rowId=$rowId). Triggering immediate sync.")
+                                SilentWatchdogScheduler.scheduleNext(context)
                                 SyncWorker.enqueueImmediateSync(context)
                             } else {
                                 Log.w(TAG, "Duplicate or ignored transaction TrxID=${parsed.trxId}")

@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
+  RiAndroidLine,
+  RiDownloadLine,
   RiErrorWarningLine,
   RiEyeLine,
   RiEyeOffLine,
@@ -8,6 +10,7 @@ import {
   RiShieldCheckLine,
 } from '@remixicon/react';
 import { ThemeToggle } from '@/components/application/theme/theme-toggle';
+import { Chip } from '@/components/base/badges/chip';
 import { Button } from '@/components/base/buttons/button';
 import {
   Card,
@@ -19,14 +22,18 @@ import {
 import { Input, InputBase, TextField } from '@/components/base/input/input';
 import { Label } from '@/components/base/input/label';
 import { OrbitMarketingBar, OrbitFloatingWhatsapp } from '@/features/platform/OrbitMarketingBar';
+import { useLatestPublicRelease } from '@/features/releases/AppDownloadPage';
 import { useAuth } from './useAuth';
 
 interface MerchantLoginScreenProps {
   onEnterAdmin: () => void;
+  onOpenDownload?: () => void;
 }
 
-export function MerchantLoginScreen({ onEnterAdmin }: MerchantLoginScreenProps) {
+export function MerchantLoginScreen({ onEnterAdmin, onOpenDownload }: MerchantLoginScreenProps) {
   const { login } = useAuth();
+  const { data: latestManifest } = useLatestPublicRelease();
+  const latestRelease = latestManifest?.hasRelease ? latestManifest.release : null;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -179,7 +186,49 @@ export function MerchantLoginScreen({ onEnterAdmin }: MerchantLoginScreenProps) 
         </CardContent>
       </Card>
 
-      <div className="w-full max-w-md mt-4">
+      <div className="w-full max-w-md mt-4 rounded-2xl border border-separator-border bg-background-primary-default p-3.5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            aria-hidden
+            className="size-9 rounded-xl border border-border-button-default bg-background-secondary-default text-foreground-icon-primary flex items-center justify-center shrink-0"
+          >
+            <RiAndroidLine className="size-4.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-caption-1-semibold text-text-primary truncate">
+                ORBIT Pay Android App
+              </span>
+              {latestRelease && (
+                <Chip variant="caption" color="lime">
+                  v{latestRelease.versionName}
+                </Chip>
+              )}
+            </div>
+            <p className="text-caption-2-regular text-text-tertiary truncate">
+              Download APK &amp; setup guide for MFS sync
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          leadingIcon={RiDownloadLine}
+          onClick={() => {
+            if (onOpenDownload) {
+              onOpenDownload();
+            } else {
+              window.location.href = '/download';
+            }
+          }}
+          className="shrink-0"
+        >
+          Get APK
+        </Button>
+      </div>
+
+      <div className="w-full max-w-md mt-3">
         <OrbitMarketingBar compact />
       </div>
       <OrbitFloatingWhatsapp />

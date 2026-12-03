@@ -4,10 +4,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.data.local.PreferencesManager
 
 /**
- * Automatically starts the Sticky Foreground Service when the phone boots or reboots.
+ * Silently restores background sync and schedules the 3.5-hour recovery watchdog after reboot.
+ * Never posts any persistent notification unless the user explicitly enabled Always-On Mode.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -17,12 +19,21 @@ class BootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
-            Log.i(TAG, "Boot event detected: $action. Checking service preferences...")
-            val prefs = PreferencesManager(context)
+            Log.i(TAG, "Boot event detected: $action. Restoring silent sync & watchdog...")
+            val appContext = context.applicationContext
+            val prefs = runCatching { PreferencesManager(appContext) }.getOrNull() ?: return
+            if (!prefs.isLoggedIn()) return
+
+            OrbitApplication.ensurePeriodicSyncWorker(appContext)
+            SyncWorker.enqueueImmediateSync(appContext)
+            SilentWatchdogScheduler.scheduleNext(appContext)
+
             if (prefs.isForegroundServiceEnabled && prefs.isConfigured()) {
-                Log.i(TAG, "Starting StickyForegroundService after boot...")
-                StickyForegroundService.startService(context)
-                SyncWorker.enqueueImmediateSync(context)
+                runCatching {
+                    StickyForegroundService.startService(appContext)
+                }.onFailure { err ->
+                    Log.w(TAG, "Unable to start foreground service after boot: ${err.message}")
+                }
             }
         }
     }

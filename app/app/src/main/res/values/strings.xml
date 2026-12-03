@@ -164,8 +164,8 @@
     <string name="settings_extra_senders_placeholder">BKASH:bKashAlert,NAGAD:16167</string>
     <string name="settings_extra_senders_helper">Leave as default unless instructed by support. Personal 01XXXXXXXXX numbers always remain blocked.</string>
     <string name="settings_resilience_title">Background Protection &amp; Help</string>
-    <string name="settings_foreground_title">Always-On Payment Monitor</string>
-    <string name="settings_foreground_desc">Keeps payment checking running continuously in the background</string>
+    <string name="settings_foreground_title">Always-On Status Notification</string>
+    <string name="settings_foreground_desc">Optional 24/7 ongoing notification. Keep OFF for quiet mode — SMS, Push Listener, FCM alerts &amp; 3.5h silent watchdog stay active without any idle notification.</string>
     <string name="settings_setup_guide_title">Permissions &amp; Setup Guide</string>
     <string name="settings_setup_guide_desc">View Play Protect fixes, permission reasons &amp; how ORBIT works</string>
     <string name="settings_save_button">Save Settings</string>

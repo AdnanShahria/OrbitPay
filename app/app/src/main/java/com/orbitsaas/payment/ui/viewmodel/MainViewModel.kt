@@ -30,9 +30,11 @@ import com.orbitsaas.payment.data.remote.UpdatePaymentLinkRequest
 import com.orbitsaas.payment.data.remote.UpdateWalletRequest
 import com.orbitsaas.payment.data.remote.WalletRotationDto
 import com.orbitsaas.payment.data.remote.WalletsOverviewSummaryDto
+import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.service.DynamicPushDispatcher
 import com.orbitsaas.payment.service.FcmTokenRegistrar
+import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.util.SimSlotReader
 import com.orbitsaas.payment.widget.PendingPaymentsWidgetProvider
@@ -70,7 +72,7 @@ data class DashboardUiState(
     val userEmail: String = "",
     val isLoggingIn: Boolean = false,
     val loginError: String? = null,
-    val isForegroundEnabled: Boolean = true,
+    val isForegroundEnabled: Boolean = false,
     val isOnboardingCompleted: Boolean = false,
     val feedbackMessage: String? = null,
     val preflightState: DevicePreflightData? = null,
@@ -461,6 +463,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     preferences.deviceKey = key
                 }
 
+                OrbitApplication.ensurePeriodicSyncWorker(getApplication())
+                SilentWatchdogScheduler.scheduleNext(getApplication())
+
                 if (preferences.isForegroundServiceEnabled && preferences.isConfigured()) {
                     try {
                         StickyForegroundService.startService(getApplication())
@@ -503,6 +508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val deviceKeyToRevoke = preferences.deviceKey
 
         preferences.clearAuthSession()
+        SilentWatchdogScheduler.cancel(getApplication())
         StickyForegroundService.stopService(getApplication())
         WorkManager.getInstance(getApplication()).cancelAllWork()
         _orders.value = emptyList()
@@ -533,6 +539,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun handleUnauthorized(message: String?) {
         if (!preferences.isLoggedIn()) return
         preferences.clearAuthSession()
+        SilentWatchdogScheduler.cancel(getApplication())
         StickyForegroundService.stopService(getApplication())
         WorkManager.getInstance(getApplication()).cancelAllWork()
         _orders.value = emptyList()
@@ -923,6 +930,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             StickyForegroundService.startService(getApplication())
         } else {
             StickyForegroundService.stopService(getApplication())
+        }
+        if (preferences.isLoggedIn()) {
+            SilentWatchdogScheduler.scheduleNext(getApplication())
         }
 
         _feedbackMessage.value = "Settings saved successfully."

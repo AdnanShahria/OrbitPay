@@ -77,6 +77,7 @@ import com.orbitsaas.payment.ui.components.StatusPill
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusAmberBg
 import com.orbitsaas.payment.ui.theme.StatusGreenBg
+import com.orbitsaas.payment.util.OemBackgroundHelper
 import com.orbitsaas.payment.widget.PendingPaymentsWidgetProvider
 
 private const val TOTAL_ONBOARDING_STEPS = 4
@@ -208,6 +209,9 @@ fun OnboardingScreen(
                                         context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                                     }
                                 }
+                        },
+                        onOpenAutoStart = {
+                            OemBackgroundHelper.openAutoStartOrBackgroundSettings(context)
                         }
                     )
                     3 -> StepPermissionsWhyWeNeed(
@@ -354,7 +358,8 @@ private fun StepHowOrbitWorks() {
 @Composable
 private fun StepInstallHurdlesGuide(
     onOpenAppInfo: () -> Unit,
-    onOpenBattery: () -> Unit
+    onOpenBattery: () -> Unit,
+    onOpenAutoStart: () -> Unit
 ) {
     StepCard(
         icon = Icons.Default.Security,
@@ -408,6 +413,20 @@ private fun StepInstallHurdlesGuide(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenAutoStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Text(
+                    text = stringResource(R.string.diag_check_autostart),
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }

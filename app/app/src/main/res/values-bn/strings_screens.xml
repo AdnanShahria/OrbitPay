@@ -121,6 +121,10 @@
     <string name="diag_check_fg_service">ফোরগ্রাউন্ড সিঙ্ক সার্ভিস</string>
     <string name="diag_check_fg_running">নোটিফিকেশন শেডে সক্রিয় আছে</string>
     <string name="diag_check_fg_stopped">বর্তমানে বন্ধ আছে</string>
+    <string name="diag_check_fg_quiet_mode">নীরব মোড চালু (কোনো অতিরিক্ত নোটিফিকেশন নেই · ৩.৫ ঘণ্টার ওয়াচডগ সক্রিয়)</string>
+    <string name="diag_check_autostart">অটো-স্টার্ট ও ব্যাকগ্রাউন্ড পাওয়ার</string>
+    <string name="diag_check_autostart_desc">রিবুটের পর স্বয়ংক্রিয়ভাবে চালু হতে Xiaomi, OPPO, Realme, Vivo, Samsung বা Tecno সেটিংস খুলুন</string>
+    <string name="diag_action_autostart">খুলুন</string>
     <string name="diag_check_ws">সেল্ফ-হোস্টেড ইনস্ট্যান্ট পুশ (WebSocket)</string>
     <string name="diag_check_ws_connected">সংযুক্ত · সাব-সেকেন্ড ক্লাউডফ্লেয়ার হাব সক্রিয়</string>
     <string name="diag_check_ws_connecting">সেল্ফ-হোস্টেড পুশ হাবের সাথে সংযোগ হচ্ছে…</string>

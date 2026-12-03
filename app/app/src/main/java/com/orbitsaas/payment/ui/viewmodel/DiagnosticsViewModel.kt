@@ -46,7 +46,7 @@ data class DiagnosticsUiState(
     val notificationListenerEnabled: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
     val foregroundServiceRunning: Boolean = false,
-    val foregroundServiceEnabled: Boolean = true,
+    val foregroundServiceEnabled: Boolean = false,
     val isConfigured: Boolean = false,
     val wsPushState: WsPushState = WsPushState.DISCONNECTED,
     val lastPushReceivedAt: Long = 0L,

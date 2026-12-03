@@ -141,7 +141,7 @@ class PreferencesManager(context: Context) {
         }
 
     var isForegroundServiceEnabled: Boolean
-        get() = prefs.getBoolean(KEY_FG_SERVICE_ENABLED, true)
+        get() = prefs.getBoolean(KEY_FG_SERVICE_ENABLED, false)
         set(value) {
             prefs.edit().putBoolean(KEY_FG_SERVICE_ENABLED, value).apply()
             _isForegroundServiceEnabledFlow.value = value

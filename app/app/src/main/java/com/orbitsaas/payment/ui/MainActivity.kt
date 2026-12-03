@@ -52,6 +52,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.service.DynamicPushDispatcher
+import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.ui.diagnostics.DiagnosticsScreen
 import com.orbitsaas.payment.ui.history.HistoryScreen
@@ -150,6 +151,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkAndStartForegroundService() {
         val state = viewModel.uiState.value
+        if (state.isLoggedIn) {
+            SilentWatchdogScheduler.scheduleNext(this)
+        }
         if (state.isForegroundEnabled && state.merchantId.isNotBlank() && state.deviceKey.isNotBlank()) {
             try {
                 StickyForegroundService.startService(this)

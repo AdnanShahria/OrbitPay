@@ -15,6 +15,7 @@ import com.orbitsaas.payment.data.local.OrbitDatabase
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.service.FcmTokenRegistrar
+import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.service.SyncWorker
 import com.orbitsaas.payment.ui.locale.LocaleHelper
@@ -38,18 +39,23 @@ class OrbitApplication : Application() {
         LocaleHelper.applyAutoCountryLocaleIfUnset(this)
 
         createNotificationChannels()
-        setupPeriodicSyncWorker()
+        ensurePeriodicSyncWorker(this)
 
         appScope.launch {
             FcmTokenRegistrar.refreshToken(this@OrbitApplication)
         }
 
-        // Auto-start sticky foreground service if merchant has configured the device
-        if (preferencesManager.isForegroundServiceEnabled && preferencesManager.isConfigured()) {
-            try {
-                StickyForegroundService.startService(this)
-            } catch (e: Exception) {
-                Log.w(TAG, "Unable to auto-start foreground service on app launch: ${e.message}")
+        if (preferencesManager.isLoggedIn()) {
+            // Silent 3.5h background watchdog (no persistent notification)
+            SilentWatchdogScheduler.scheduleNext(this)
+
+            // Only start sticky foreground service if the user explicitly enabled Always-On Mode
+            if (preferencesManager.isForegroundServiceEnabled && preferencesManager.isConfigured()) {
+                try {
+                    StickyForegroundService.startService(this)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unable to auto-start foreground service on app launch: ${e.message}")
+                }
             }
         }
     }
@@ -123,28 +129,29 @@ class OrbitApplication : Application() {
         }
     }
 
-    private fun setupPeriodicSyncWorker() {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-
-        val periodicSyncRequest = PeriodicWorkRequestBuilder<SyncWorker>(
-            60, TimeUnit.MINUTES,
-            15, TimeUnit.MINUTES // Flex interval
-        )
-            .setConstraints(constraints)
-            .build()
-
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            SyncWorker.UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            periodicSyncRequest
-        )
-        Log.d(TAG, "Periodic WorkManager sync configured (60m interval).")
-    }
-
     companion object {
         private const val TAG = "OrbitApplication"
+
+        fun ensurePeriodicSyncWorker(context: Context) {
+            val appContext = context.applicationContext
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val periodicSyncRequest = PeriodicWorkRequestBuilder<SyncWorker>(
+                60, TimeUnit.MINUTES,
+                15, TimeUnit.MINUTES // Flex interval
+            )
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
+                SyncWorker.UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                periodicSyncRequest
+            )
+            Log.d(TAG, "Periodic WorkManager sync configured (60m interval).")
+        }
 
         const val ORBIT_SYNC_CHANNEL = "orbit_sync_channel"
         const val ORBIT_ALERT_CHANNEL = "orbit_alert_channel"
