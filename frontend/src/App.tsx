@@ -555,7 +555,7 @@ function AuthenticatedMerchantPortal({ onEnterAdmin }: { onEnterAdmin: () => voi
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        <header className="h-16 bg-background-primary-default/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background-primary-default/75 border-b border-separator-border px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
+        <header className="h-16 bg-background-primary-default/80 backdrop-blur-xl supports-backdrop-filter:bg-background-primary-default/75 border-b border-separator-border px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
             <Button
               variant="ghost"
@@ -931,7 +931,7 @@ function EmbeddedCheckoutView({
 
   return (
     <div className="min-h-screen bg-background-full flex flex-col items-center justify-center p-4 sm:p-6 antialiased">
-      <div className="w-full max-w-[460px] space-y-4">
+      <div className="w-full max-w-115 space-y-4">
         <Card variant="elevated" className="w-full">
           <CardContent className="p-6 space-y-5">
             <div className="pb-4 border-b border-separator-border">
