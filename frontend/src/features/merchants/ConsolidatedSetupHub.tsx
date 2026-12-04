@@ -7,6 +7,8 @@ import { MerchantSettings } from './MerchantSettings';
 import { IntegrationGuide } from './IntegrationGuide';
 import { ProjectsManagerSection } from '@/features/projects/ProjectsManagerSection';
 import { DevicePairingQR } from '@/features/device/DevicePairingQR';
+import { CompanionAppSection } from '@/features/releases/CompanionAppSection';
+import { useLatestPublicRelease } from '@/features/releases/AppDownloadPage';
 import { TransactionTable } from '@/features/transactions/TransactionTable';
 import { Card, CardContent } from '@/components/base/card/card';
 import { Button } from '@/components/base/buttons/button';
@@ -23,6 +25,7 @@ import { toast } from '@/components/base/toast/toast';
 import { cx } from '@/utils/cx';
 import { formatBDT } from '@/shared/utils/format';
 import {
+  RiAndroidLine,
   RiArrowDownSLine,
   RiCheckLine,
   RiCheckboxCircleLine,
@@ -62,6 +65,7 @@ export interface ConsolidatedSetupHubProps {
 type AccordionKey =
   | 'projects'
   | 'settings'
+  | 'companion_app'
   | 'device'
   | 'transactions'
   | 'integration'
@@ -177,9 +181,13 @@ export function ConsolidatedSetupHub({
     lockNow,
   } = useSetupLock();
 
+  const { data: latestAppManifest } = useLatestPublicRelease();
+  const latestAppRelease = latestAppManifest?.hasRelease ? latestAppManifest.release : null;
+
   const [expanded, setExpanded] = useState<Record<AccordionKey, boolean>>({
     projects: true,
     settings: false,
+    companion_app: false,
     device: false,
     transactions: false,
     integration: false,
@@ -396,6 +404,29 @@ export function ConsolidatedSetupHub({
             merchantId={merchantId}
             readOnlyLocked={isLocked}
             onRequestUnlock={handleOpenOtpModal}
+          />
+        </AccordionSection>
+
+        <AccordionSection
+          id="setup-section-app"
+          icon={RiAndroidLine}
+          title="ORBIT Android Companion App"
+          description="Download the signed Android APK, check live companion sync &amp; battery status, verify SHA-256, and follow anti-kill setup steps."
+          badgeLabel={
+            latestAppRelease ? `v${latestAppRelease.versionName} · APK` : 'Companion APK'
+          }
+          badgeColor={latestAppRelease ? 'lime' : 'cyan'}
+          isExpanded={expanded.companion_app}
+          onToggle={() => toggleSection('companion_app')}
+        >
+          <CompanionAppSection
+            merchantId={merchantId}
+            onOpenDevicePairing={() => {
+              setExpanded((prev) => ({ ...prev, device: true }));
+              document
+                .getElementById('setup-section-device')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
           />
         </AccordionSection>
 
