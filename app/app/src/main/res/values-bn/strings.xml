@@ -335,4 +335,16 @@
     <string name="settings_diagnostics_row_desc_default">সিম নম্বর, অনুমতি ও পুশ পরীক্ষা করুন</string>
     <string name="settings_diagnostics_row_desc_ready">প্রস্তুত · %1$dটি সক্রিয় ওয়ালেট</string>
     <string name="settings_diagnostics_row_desc_attention">পদক্ষেপ প্রয়োজন · পরীক্ষা করতে ট্যাপ করুন</string>
+
+    <!-- Admin Correction / Bidirectional Verify ↔ Unverify -->
+    <string name="intent_correction_badge">অ্যাডমিন সংশোধন: %1$s → %2$s</string>
+    <string name="intent_mark_verified_correction">যাচাইকৃত হিসেবে চিহ্নিত করুন (সংশোধন)</string>
+    <string name="intent_mark_unverified">অযাচাইকৃত হিসেবে চিহ্নিত করুন</string>
+    <string name="intent_approve_correction_title">প্রত্যাখ্যান বাতিল করে যাচাই করবেন?</string>
+    <string name="intent_approve_correction_body">%1$s (%2$s)-এর ভুল প্রত্যাখ্যান বাতিল করে যাচাইকৃত হিসেবে চিহ্নিত করবে এবং স্টোরে সিঙ্ক করবে।</string>
+    <string name="intent_correction_note_label">সংশোধনের নোট (ঐচ্ছিক)</string>
+    <string name="intent_correction_note_placeholder">যেমন: ভুলবশত প্রত্যাখ্যাত — MFS-এ যাচাইকৃত</string>
+    <string name="intent_unverify_dialog_title">পেমেন্ট অযাচাইকৃত হিসেবে চিহ্নিত করবেন?</string>
+    <string name="intent_unverify_dialog_body">%1$s (%2$s)-এর যাচাইকরণ বাতিল করে ওয়ালেট ও TrxID লক মুক্ত করবে এবং সংযুক্ত স্টোর অর্ডার অযাচাইকৃত করবে।</string>
+    <string name="intent_unverify_reason_placeholder">যেমন: ভুলবশত যাচাইকৃত — ভুল TrxID</string>
 </resources>

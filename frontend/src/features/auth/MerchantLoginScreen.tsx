@@ -62,7 +62,7 @@ export function MerchantLoginScreen({ onEnterAdmin, onOpenDownload }: MerchantLo
 
   return (
     <div className="min-h-screen bg-background-full flex flex-col items-center justify-center p-4 sm:p-6 antialiased relative">
-      <div className="absolute top-4 end-4 sm:top-6 sm:end-6">
+      <div className="absolute top-4 inset-e-4 sm:top-6 sm:inset-e-6">
         <ThemeToggle appearance="segmented" size="small" />
       </div>
 
