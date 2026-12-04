@@ -625,14 +625,21 @@ async function handleApkBuild(rl, cfg, options = {}) {
   if (withTests) {
     console.log(`${c.cyan}Running ./gradlew testDebugUnitTest...${c.reset}`);
     if (!runCommandSync(gradlew, ['testDebugUnitTest'], androidDir, {}, isWindows)) {
-      console.log(`${c.red}Unit tests failed. Aborting release APK build.${c.reset}`);
+      writeGradleVersions(currentVersions.versionCode, currentVersions.versionName);
+      console.log(`${c.red}Unit tests failed. Restored version to v${currentVersions.versionName} (${currentVersions.versionCode}) and aborted release APK build.${c.reset}`);
       return null;
     }
   }
 
   console.log(`${c.cyan}Building signed + R8 compressed APK (./gradlew assembleRelease)...${c.reset}`);
-  if (!runCommandSync(gradlew, ['assembleRelease'], androidDir, {}, isWindows)) {
-    console.log(`${c.red}assembleRelease failed.${c.reset}`);
+  let assembleOk = runCommandSync(gradlew, ['assembleRelease'], androidDir, {}, isWindows);
+  if (!assembleOk) {
+    console.log(`${c.yellow}Gradle daemon build failed; retrying once with --no-daemon...${c.reset}`);
+    assembleOk = runCommandSync(gradlew, ['assembleRelease', '--no-daemon'], androidDir, {}, isWindows);
+  }
+  if (!assembleOk) {
+    writeGradleVersions(currentVersions.versionCode, currentVersions.versionName);
+    console.log(`${c.red}assembleRelease failed. Restored version to v${currentVersions.versionName} (${currentVersions.versionCode}).${c.reset}`);
     return null;
   }
 
