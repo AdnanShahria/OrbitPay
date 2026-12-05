@@ -382,12 +382,25 @@ export async function createPaymentIntent(
       merchant.webhookSecret
     );
 
+    const wsToken = await createSignedSessionToken(
+      {
+        typ: 'checkout_ws',
+        sessionId,
+        paymentIntentId: existingIntent.id,
+        merchantId: merchant.id,
+        orderId: existingIntent.externalRefId,
+        exp: Date.now() + 2 * 60 * 60 * 1000,
+      },
+      merchant.webhookSecret
+    );
+
     return {
       created: false,
       paymentIntentId: existingIntent.id,
       projectId: existingIntent.projectId ?? null,
       sessionId,
       sessionToken,
+      wsToken,
       checkoutUrl: `${origin}/checkout/${sessionId}?token=${encodeURIComponent(sessionToken)}`,
       externalRefId: existingIntent.externalRefId,
       vertical: existingIntent.vertical,
@@ -494,12 +507,25 @@ export async function createPaymentIntent(
     merchant.webhookSecret
   );
 
+  const wsToken = await createSignedSessionToken(
+    {
+      typ: 'checkout_ws',
+      sessionId: reserved.sessionId,
+      paymentIntentId,
+      merchantId: merchant.id,
+      orderId: input.externalRefId,
+      exp: Date.now() + 2 * 60 * 60 * 1000,
+    },
+    merchant.webhookSecret
+  );
+
   return {
     created: true,
     paymentIntentId,
     projectId: project?.id ?? null,
     sessionId: reserved.sessionId,
     sessionToken,
+    wsToken,
     checkoutUrl: `${origin}/checkout/${reserved.sessionId}?token=${encodeURIComponent(sessionToken)}`,
     externalRefId: input.externalRefId,
     vertical: input.vertical,
@@ -646,9 +672,28 @@ export async function getPaymentIntentById(
     loadProjectById(db, merchant.id, intent.projectId),
   ]);
 
+  const isNonTerminal =
+    intent.status === 'OPEN' ||
+    intent.status === 'WAITING_FOR_SMS' ||
+    intent.status === 'MANUAL_REVIEW_REQUIRED';
+  const wsToken = isNonTerminal
+    ? await createSignedSessionToken(
+        {
+          typ: 'checkout_ws',
+          sessionId: sessionRows[0]?.id ?? null,
+          paymentIntentId: intent.id,
+          merchantId: merchant.id,
+          orderId: intent.externalRefId,
+          exp: Date.now() + 2 * 60 * 60 * 1000,
+        },
+        merchant.webhookSecret
+      )
+    : null;
+
   return {
     ...formatPaymentIntentView(intent, merchant.storeName, project?.name ?? null),
     sessionId: sessionRows[0]?.id ?? null,
+    wsToken,
     queueStatus: queueRows[0]?.status ?? null,
   };
 }

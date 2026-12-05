@@ -518,9 +518,31 @@ export async function getPublicCheckoutSession(
   const intentCustomer = extractCustomerFromJson(intent?.customerJson);
   const customerEmail = extractRealCustomerEmail(intentCustomer.email, session.customerEmail);
 
+  const effectiveStatus = String(intent?.status ?? session.status ?? '').toUpperCase();
+  const isNonTerminal =
+    effectiveStatus === 'OPEN' ||
+    effectiveStatus === 'WAITING_FOR_SMS' ||
+    effectiveStatus === 'MANUAL_REVIEW_REQUIRED' ||
+    effectiveStatus === 'SUBMITTED' ||
+    effectiveStatus === 'ESCALATED';
+  const wsToken = isNonTerminal
+    ? await createSignedSessionToken(
+        {
+          typ: 'checkout_ws',
+          sessionId: session.id,
+          paymentIntentId: intent?.id ?? session.paymentIntentId ?? null,
+          merchantId: merchant.id,
+          orderId: session.externalOrderId,
+          exp: Date.now() + 2 * 60 * 60 * 1000,
+        },
+        merchant.webhookSecret
+      )
+    : null;
+
   return {
     sessionId: session.id,
     paymentIntentId: intent?.id ?? session.paymentIntentId ?? null,
+    wsToken,
     merchantId: merchant.id,
     projectId: resolvedProjectId,
     projectName: project?.name ?? null,
@@ -636,6 +658,7 @@ export async function uploadCheckoutReceipt(
   }
 
   const verifiedClaims = await verifySignedSessionToken<{
+    typ?: string;
     sessionId: string;
     merchantId: string;
     paymentIntentId?: string;
@@ -644,6 +667,7 @@ export async function uploadCheckoutReceipt(
 
   if (
     !verifiedClaims ||
+    verifiedClaims.typ === 'checkout_ws' ||
     verifiedClaims.sessionId !== session.id ||
     verifiedClaims.merchantId !== merchant.id ||
     (typeof verifiedClaims.exp === 'number' && Date.now() > verifiedClaims.exp)
@@ -1043,6 +1067,7 @@ export async function verifyCheckoutPayment(
       throw new UnauthorizedError('Signed sessionToken is required for this checkout session');
     }
     const claims = await verifySignedSessionToken<{
+      typ?: string;
       sessionId?: string;
       merchantId?: string;
       exp?: number;
@@ -1050,6 +1075,7 @@ export async function verifyCheckoutPayment(
 
     if (
       !claims ||
+      claims.typ === 'checkout_ws' ||
       claims.sessionId !== activeSession.id ||
       claims.merchantId !== merchant.id ||
       (typeof claims.exp === 'number' && Date.now() > claims.exp)

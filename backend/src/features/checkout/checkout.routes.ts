@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
 import { and, eq } from 'drizzle-orm';
-import { merchants } from '../../db/schema';
+import { merchants, paymentIntents } from '../../db/schema';
+import { base64UrlDecode, verifySignedSessionToken } from '../../shared/crypto';
+import { BadRequestError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/errors';
 import { base64ToUint8 } from '../../router/image';
-import { BadRequestError, ForbiddenError, NotFoundError } from '../../shared/errors';
 import { authMerchantOrDeviceMiddleware } from '../../shared/middleware';
 import type { AppContextEnv } from '../../shared/types';
 import { checkoutResolveAliasSchema } from '../payments/payments.schema';
@@ -217,6 +218,126 @@ router.get('/status', async (c) => {
 
   const statusResult = await getCheckoutStatus(db, merchantId, orderId);
   return c.json(statusResult);
+});
+
+/**
+ * GET /api/v1/checkout/ws
+ * Upgrades a buyer checkout session (`?token=<sessionToken_or_wsToken>`) to a
+ * scoped WebSocket on the merchant's MerchantPushHub Durable Object.
+ */
+router.get('/ws', async (c) => {
+  if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
+    return c.json({ success: false, error: 'WebSocket upgrade required' }, 426);
+  }
+
+  const token = c.req.query('token')?.trim() || '';
+  if (!token) {
+    throw new UnauthorizedError('Checkout WebSocket token is required');
+  }
+
+  let unverifiedMerchantId = '';
+  try {
+    const [encodedPayload] = token.split('.');
+    if (encodedPayload) {
+      const parsed = JSON.parse(base64UrlDecode(encodedPayload)) as { merchantId?: string };
+      unverifiedMerchantId = typeof parsed.merchantId === 'string' ? parsed.merchantId.trim() : '';
+    }
+  } catch {
+    throw new UnauthorizedError('Malformed checkout token');
+  }
+
+  if (!unverifiedMerchantId) {
+    throw new UnauthorizedError('Missing merchant context in checkout token');
+  }
+
+  const db = c.get('db');
+  const merchantRes = await db
+    .select()
+    .from(merchants)
+    .where(and(eq(merchants.id, unverifiedMerchantId), eq(merchants.isActive, true)))
+    .limit(1);
+  const merchant = merchantRes[0];
+  if (!merchant) {
+    throw new UnauthorizedError('Merchant not found or inactive');
+  }
+
+  const claims = await verifySignedSessionToken<{
+    typ?: string;
+    merchantId?: string;
+    orderId?: string;
+    externalRefId?: string;
+    paymentIntentId?: string | null;
+    exp?: number;
+  }>(token, merchant.webhookSecret);
+
+  if (
+    !claims ||
+    claims.merchantId !== merchant.id ||
+    (typeof claims.exp === 'number' && Date.now() > claims.exp)
+  ) {
+    throw new UnauthorizedError('Invalid or expired checkout token');
+  }
+
+  const orderId = String(claims.orderId || claims.externalRefId || '').trim();
+  const paymentIntentId = claims.paymentIntentId ? String(claims.paymentIntentId).trim() : '';
+  if (!orderId && !paymentIntentId) {
+    throw new UnauthorizedError('Checkout token missing order reference');
+  }
+
+  if (!c.env.PUSH_HUB) {
+    return c.json(
+      { success: false, error: 'Realtime push hub binding (PUSH_HUB) is not configured' },
+      503
+    );
+  }
+
+  const intentRows = await db
+    .select({
+      id: paymentIntents.id,
+      status: paymentIntents.status,
+      trxId: paymentIntents.trxId,
+      paidAmount: paymentIntents.paidAmount,
+      uniqueAmount: paymentIntents.uniqueAmount,
+      matchType: paymentIntents.matchType,
+      escalationReason: paymentIntents.escalationReason,
+      externalRefId: paymentIntents.externalRefId,
+    })
+    .from(paymentIntents)
+    .where(
+      and(
+        eq(paymentIntents.merchantId, merchant.id),
+        paymentIntentId
+          ? eq(paymentIntents.id, paymentIntentId)
+          : eq(paymentIntents.externalRefId, orderId)
+      )
+    )
+    .limit(1);
+
+  const intent = intentRows[0];
+  const doUrl = new URL('https://push-hub.internal/connect');
+  doUrl.searchParams.set('clientType', 'checkout');
+  if (orderId) doUrl.searchParams.set('orderId', orderId);
+  if (paymentIntentId || intent?.id) {
+    doUrl.searchParams.set('paymentIntentId', paymentIntentId || intent!.id);
+  }
+  if (intent) {
+    doUrl.searchParams.set(
+      'snapshot',
+      JSON.stringify({
+        status: intent.status,
+        paymentIntentId: intent.id,
+        orderId: intent.externalRefId,
+        trxId: intent.trxId,
+        amount: intent.paidAmount ?? intent.uniqueAmount,
+        matchType: intent.matchType,
+        escalationReason: intent.escalationReason,
+      })
+    );
+  }
+
+  return c.env.PUSH_HUB.get(c.env.PUSH_HUB.idFromName(merchant.id)).fetch(doUrl.toString(), {
+    headers: c.req.raw.headers,
+  });
 });
 
 /**

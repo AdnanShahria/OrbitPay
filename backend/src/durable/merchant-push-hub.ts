@@ -14,6 +14,18 @@ interface RealtimeRequestPayload {
   timestamp?: string;
 }
 
+interface CheckoutSocketAttachment {
+  clientType: 'checkout';
+  orderId?: string;
+  paymentIntentId?: string;
+}
+
+const CHECKOUT_RELEVANT_EVENTS = new Set([
+  'PAYMENT_VERIFIED',
+  'QUEUE_UPDATED',
+  'ORDER_UPDATED',
+]);
+
 /**
  * Self-hosted Cloudflare Durable Object WebSocket hub (1 instance per merchantId).
  * Uses the WebSocket Hibernation API + ping/pong auto-response so idle connections
@@ -41,9 +53,23 @@ export class MerchantPushHub implements DurableObject {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
       const rawClientType = url.searchParams.get('clientType')?.trim().toLowerCase();
-      const clientType = rawClientType === 'web' ? 'web' : 'android';
+      const clientType =
+        rawClientType === 'web'
+          ? 'web'
+          : rawClientType === 'checkout'
+            ? 'checkout'
+            : 'android';
 
       this.state.acceptWebSocket(server, [clientType]);
+      if (clientType === 'checkout') {
+        const attachment: CheckoutSocketAttachment = {
+          clientType: 'checkout',
+          orderId: url.searchParams.get('orderId')?.trim() || undefined,
+          paymentIntentId: url.searchParams.get('paymentIntentId')?.trim() || undefined,
+        };
+        server.serializeAttachment(attachment);
+      }
+
       server.send(
         JSON.stringify({
           type: 'connected',
@@ -52,6 +78,23 @@ export class MerchantPushHub implements DurableObject {
           clientType,
         })
       );
+
+      const snapshotParam = url.searchParams.get('snapshot');
+      if (clientType === 'checkout' && snapshotParam) {
+        try {
+          const parsedSnapshot = JSON.parse(snapshotParam);
+          server.send(
+            JSON.stringify({
+              type: 'realtime',
+              event: 'CHECKOUT_SNAPSHOT',
+              data: parsedSnapshot,
+              timestamp: new Date().toISOString(),
+            })
+          );
+        } catch {
+          // Ignore malformed snapshot query param
+        }
+      }
 
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -151,9 +194,49 @@ export class MerchantPushHub implements DurableObject {
         }
       }
 
+      let checkoutDelivered = 0;
+      if (CHECKOUT_RELEVANT_EVENTS.has(eventName) && payload.data && typeof payload.data === 'object') {
+        const eventData = payload.data as Record<string, unknown>;
+        const targetOrderId =
+          typeof eventData.orderId === 'string'
+            ? eventData.orderId.trim()
+            : typeof eventData.externalRefId === 'string'
+              ? eventData.externalRefId.trim()
+              : typeof eventData.externalOrderId === 'string'
+                ? eventData.externalOrderId.trim()
+                : '';
+        const targetIntentId =
+          typeof eventData.paymentIntentId === 'string' ? eventData.paymentIntentId.trim() : '';
+
+        if (targetOrderId || targetIntentId) {
+          const checkoutSockets = this.state.getWebSockets('checkout');
+          for (const ws of checkoutSockets) {
+            if (ws.readyState !== WebSocket.OPEN) continue;
+            const att = ws.deserializeAttachment() as CheckoutSocketAttachment | null;
+            if (!att) continue;
+            const matchesOrder = Boolean(targetOrderId && att.orderId && att.orderId === targetOrderId);
+            const matchesIntent = Boolean(
+              targetIntentId && att.paymentIntentId && att.paymentIntentId === targetIntentId
+            );
+            if (!matchesOrder && !matchesIntent) continue;
+            try {
+              ws.send(frame);
+              checkoutDelivered++;
+            } catch {
+              try {
+                ws.close(1011, 'Failed to deliver checkout realtime frame');
+              } catch {
+                // Socket already closed
+              }
+            }
+          }
+        }
+      }
+
       return Response.json({
         success: true,
         delivered,
+        checkoutDelivered,
         activeWebSockets: sockets.length,
       });
     }

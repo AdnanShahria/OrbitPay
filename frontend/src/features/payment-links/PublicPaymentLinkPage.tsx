@@ -68,7 +68,7 @@ export function PublicPaymentLinkPage({ slug, merchantSlug }: PublicPaymentLinkP
   if (error || !link) {
     return (
       <div className="min-h-screen bg-background-full flex flex-col items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-[440px]">
+        <div className="w-full max-w-110">
           <div className="rounded-3xl border border-separator-border bg-background-primary-default shadow-card p-8 text-center space-y-4">
             <div className="size-12 rounded-2xl bg-notification-error-background text-notification-error-foreground flex items-center justify-center mx-auto">
               <RiErrorWarningLine className="size-6" aria-hidden />
@@ -159,7 +159,7 @@ export function PublicPaymentLinkPage({ slug, merchantSlug }: PublicPaymentLinkP
 
   return (
     <div className="min-h-screen bg-background-full flex flex-col items-center justify-center p-4 sm:p-6 antialiased">
-      <div className="w-full max-w-[440px] flex items-center justify-between gap-3 mb-4 px-1">
+      <div className="w-full max-w-110 flex items-center justify-between gap-3 mb-4 px-1">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="size-8 rounded-xl bg-text-primary text-background-primary-default flex items-center justify-center text-caption-1-semibold tracking-tight shrink-0">
             {monogram}
@@ -172,7 +172,7 @@ export function PublicPaymentLinkPage({ slug, merchantSlug }: PublicPaymentLinkP
         <ThemeToggle appearance="segmented" size="small" />
       </div>
 
-      <div className="w-full max-w-[440px]">
+      <div className="w-full max-w-110">
         <div className="rounded-3xl border border-separator-border bg-background-primary-default shadow-card overflow-hidden">
           <div className="p-6 border-b border-separator-border bg-background-secondary-default/40 space-y-2.5">
             <h1 className="text-title-2-medium text-text-primary tracking-tight">
@@ -319,6 +319,7 @@ function PublicLinkActiveCheckout({
     setTrxId,
     customerEmail,
     setCustomerEmail,
+    wsToken,
     merchantId,
     orderId,
     storeName,
@@ -360,7 +361,7 @@ function PublicLinkActiveCheckout({
 
   return (
     <div className="min-h-screen bg-background-full flex flex-col items-center justify-center p-4 sm:p-6 antialiased">
-      <div className="w-full max-w-[440px] flex items-center justify-between gap-3 mb-4 px-1">
+      <div className="w-full max-w-110 flex items-center justify-between gap-3 mb-4 px-1">
         <Button
           variant="ghost"
           size="xs"
@@ -374,7 +375,7 @@ function PublicLinkActiveCheckout({
         <ThemeToggle appearance="segmented" size="small" />
       </div>
 
-      <div className="w-full max-w-[440px]">
+      <div className="w-full max-w-110">
         <div className="rounded-3xl border border-separator-border bg-background-primary-default shadow-card p-6 space-y-5">
           <div className="pb-4 border-b border-separator-border">
             <CheckoutDisplayHeader
@@ -397,6 +398,8 @@ function PublicLinkActiveCheckout({
               trxId={verifiedData?.trxId || trxId}
               senderNumber={senderNumber}
               merchantId={merchantId}
+              wsToken={wsToken || sessionToken}
+              deviceOnline={deviceStatus?.online}
               customerEmail={customerEmail}
               storeName={storeName}
               baseAmount={baseAmount}

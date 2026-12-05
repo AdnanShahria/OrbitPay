@@ -98,6 +98,7 @@ export interface CheckoutSessionData {
   sessionId?: string;
   paymentIntentId?: string | null;
   sessionToken?: string;
+  wsToken?: string | null;
   merchantId: string;
   orderId?: string;
   externalOrderId?: string;
@@ -235,6 +236,7 @@ export function useCheckout(config: CheckoutConfig) {
   const [sessionId, setSessionId] = useState<string | undefined>(config.sessionId);
   const [paymentIntentId, setPaymentIntentId] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | undefined>(config.sessionToken);
+  const [wsToken, setWsToken] = useState<string | undefined>(config.sessionToken);
   const [merchantId, setMerchantId] = useState<string>(
     config.merchantId?.trim() || DEFAULT_MERCHANT_ID,
   );
@@ -531,6 +533,11 @@ export function useCheckout(config: CheckoutConfig) {
           setSessionToken(data.sessionToken);
         } else if (config.sessionToken) {
           setSessionToken(config.sessionToken);
+        }
+        if (data.wsToken) {
+          setWsToken(data.wsToken);
+        } else if (data.sessionToken || config.sessionToken) {
+          setWsToken(data.sessionToken || config.sessionToken);
         }
         setMerchantId(data.merchantId || effectiveMerchant);
         setOrderId(resolvedOrderId);
@@ -985,6 +992,7 @@ export function useCheckout(config: CheckoutConfig) {
     sessionId,
     paymentIntentId,
     sessionToken,
+    wsToken,
     merchantId,
     orderId,
     storeName,

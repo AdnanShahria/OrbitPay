@@ -30,6 +30,7 @@ export function CheckoutModal({ isOpen, onClose, config }: CheckoutModalProps) {
     customerEmail,
     setCustomerEmail,
     sessionToken,
+    wsToken,
     merchantId,
     orderId,
     storeName,
@@ -105,6 +106,8 @@ export function CheckoutModal({ isOpen, onClose, config }: CheckoutModalProps) {
               trxId={verifiedData?.trxId || trxId}
               senderNumber={senderNumber}
               merchantId={merchantId}
+              wsToken={wsToken || sessionToken}
+              deviceOnline={deviceStatus?.online}
               customerEmail={customerEmail}
               storeName={storeName}
               baseAmount={baseAmount}

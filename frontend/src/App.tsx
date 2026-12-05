@@ -807,6 +807,7 @@ function EmbeddedCheckoutView({
     customerEmail,
     setCustomerEmail,
     sessionToken,
+    wsToken,
     merchantId,
     orderId,
     storeName,
@@ -853,6 +854,8 @@ function EmbeddedCheckoutView({
         trxId={verifiedData?.trxId || trxId}
         senderNumber={senderNumber}
         merchantId={merchantId}
+        wsToken={wsToken || sessionToken}
+        deviceOnline={deviceStatus?.online}
         customerEmail={customerEmail}
         storeName={storeName}
         baseAmount={baseAmount}

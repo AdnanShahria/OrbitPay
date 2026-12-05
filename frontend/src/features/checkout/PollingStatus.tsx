@@ -22,6 +22,8 @@ export interface PollingStatusProps {
   trxId: string;
   senderNumber: string;
   merchantId: string;
+  wsToken?: string | null;
+  deviceOnline?: boolean;
   customerEmail?: string | null;
   storeName?: string;
   baseAmount?: number;
@@ -207,6 +209,8 @@ export function PollingStatus({
   trxId,
   senderNumber,
   merchantId,
+  wsToken = null,
+  deviceOnline = true,
   storeName,
   initialVerified = false,
   initialStatus = 'PENDING_VERIFICATION',
@@ -226,6 +230,7 @@ export function PollingStatus({
   const [verifiedAmount, setVerifiedAmount] = useState<number>(expectedAmount);
   const [escalationReason, setEscalationReason] = useState<string | null>(initialEscalationReason);
   const [confirmedAt, setConfirmedAt] = useState<Date>(() => new Date());
+  const [wsConnected, setWsConnected] = useState(false);
 
   const hasNotifiedVerifiedRef = useRef(initialVerified);
   const isCheckingStatusRef = useRef(false);
@@ -251,14 +256,72 @@ export function PollingStatus({
     borderClass: 'border-border-button-default',
   };
 
-  // Adaptive polling until terminal state (3.5s active verification, 12s manual review)
+  // WebSocket-first server push with adaptive backoff fallback when WS is unavailable
   useEffect(() => {
     if (pollStatus === 'VERIFIED' || pollStatus === 'REJECTED' || pollStatus === 'EXPIRED') {
+      setWsConnected(false);
       return;
     }
 
+    let stopped = false;
+    let ws: WebSocket | null = null;
+    let pingTimer: number | null = null;
+    let reconnectTimer: number | null = null;
+    let pollTimer: number | null = null;
+    let wsAttempt = 0;
+    let pollAttempt = 0;
+
+    const applyStatusData = (data: CheckoutStatusResponse): boolean => {
+      if (stopped || !data?.status) return false;
+      const normalized = String(data.status).toUpperCase();
+
+      if (normalized === 'VERIFIED') {
+        const finalAmount = Number(data.amount ?? expectedAmount);
+        const resolvedMatchType = data.matchType ?? null;
+        setVerifiedAmount(finalAmount);
+        setConfirmedAt(data.verifiedAt ? new Date(data.verifiedAt) : new Date());
+        setPollStatus('VERIFIED');
+        if (!hasNotifiedVerifiedRef.current) {
+          hasNotifiedVerifiedRef.current = true;
+          toast.success('Payment verified!', {
+            id: `buyer-verified-${orderId}`,
+            description: `${formatBDT(finalAmount)} confirmed via ${meta.name}${data.trxId || trxId ? ` · TrxID ${data.trxId || trxId}` : ''}`,
+            duration: 5000,
+          });
+          onVerified(data.trxId || trxId, finalAmount, resolvedMatchType);
+        }
+        return true;
+      }
+
+      if (normalized === 'MANUAL_REVIEW_REQUIRED') {
+        setPollStatus('MANUAL_REVIEW_REQUIRED');
+        setEscalationReason(data.escalationReason ?? null);
+        onStatusChange?.({
+          status: 'MANUAL_REVIEW_REQUIRED',
+          escalationReason: data.escalationReason ?? null,
+          trxId: data.trxId || trxId,
+          amount: data.amount ?? expectedAmount,
+        });
+        return false;
+      }
+
+      if (normalized === 'REJECTED' || normalized === 'EXPIRED') {
+        const terminalStatus = normalized as 'REJECTED' | 'EXPIRED';
+        setPollStatus(terminalStatus);
+        setEscalationReason(data.escalationReason ?? null);
+        onStatusChange?.({
+          status: terminalStatus,
+          escalationReason: data.escalationReason ?? null,
+          trxId: data.trxId || trxId,
+        });
+        return true;
+      }
+
+      return false;
+    };
+
     const checkStatus = async () => {
-      if (isCheckingStatusRef.current) return false;
+      if (stopped || isCheckingStatusRef.current) return false;
       if (typeof document !== 'undefined' && document.hidden) return false;
       isCheckingStatusRef.current = true;
       try {
@@ -268,66 +331,159 @@ export function PollingStatus({
         if (!res.ok) return false;
         const json = await res.json();
         const data: CheckoutStatusResponse = json?.data ?? json;
-
-        if (data?.status === 'VERIFIED') {
-          const finalAmount = Number(data.amount ?? expectedAmount);
-          const resolvedMatchType = data.matchType ?? null;
-          setVerifiedAmount(finalAmount);
-          setConfirmedAt(data.verifiedAt ? new Date(data.verifiedAt) : new Date());
-          setPollStatus('VERIFIED');
-          if (!hasNotifiedVerifiedRef.current) {
-            hasNotifiedVerifiedRef.current = true;
-            toast.success('Payment verified!', {
-              id: `buyer-verified-${orderId}`,
-              description: `${formatBDT(finalAmount)} confirmed via ${meta.name}${data.trxId || trxId ? ` · TrxID ${data.trxId || trxId}` : ''}`,
-              duration: 5000,
-            });
-            onVerified(data.trxId || trxId, finalAmount, resolvedMatchType);
-          }
-          return true;
-        }
-
-        if (data?.status === 'MANUAL_REVIEW_REQUIRED') {
-          setPollStatus('MANUAL_REVIEW_REQUIRED');
-          setEscalationReason(data.escalationReason ?? null);
-          onStatusChange?.({
-            status: 'MANUAL_REVIEW_REQUIRED',
-            escalationReason: data.escalationReason ?? null,
-            trxId: data.trxId || trxId,
-            amount: data.amount ?? expectedAmount,
-          });
-          return false;
-        }
-
-        if (data?.status === 'REJECTED' || data?.status === 'EXPIRED') {
-          const terminalStatus = data.status as 'REJECTED' | 'EXPIRED';
-          setPollStatus(terminalStatus);
-          setEscalationReason(data.escalationReason ?? null);
-          onStatusChange?.({
-            status: terminalStatus,
-            escalationReason: data.escalationReason ?? null,
-            trxId: data.trxId || trxId,
-          });
-          return true;
-        }
+        return applyStatusData(data);
       } catch {
-        // Network retry on next interval
+        return false;
       } finally {
         isCheckingStatusRef.current = false;
       }
-      return false;
     };
 
-    const intervalMs = pollStatus === 'MANUAL_REVIEW_REQUIRED' ? 12_000 : 3_500;
-    const interval = setInterval(async () => {
-      const done = await checkStatus();
-      if (done) {
-        clearInterval(interval);
+    const clearPollTimer = () => {
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
       }
-    }, intervalMs);
+    };
 
-    return () => clearInterval(interval);
-  }, [merchantId, orderId, trxId, expectedAmount, pollStatus, meta.name, onVerified, onStatusChange]);
+    const scheduleFallbackPoll = () => {
+      clearPollTimer();
+      if (stopped) return;
+      // Adaptive backoff (10s -> 15s -> 25s -> 45s -> 60s) only while WS is not connected
+      const delays = [10_000, 15_000, 25_000, 45_000, 60_000];
+      const delay = delays[Math.min(pollAttempt, delays.length - 1)];
+      pollTimer = window.setTimeout(async () => {
+        if (stopped) return;
+        if (ws && ws.readyState === WebSocket.OPEN) return;
+        pollAttempt += 1;
+        const done = await checkStatus();
+        if (!done && !stopped && (!ws || ws.readyState !== WebSocket.OPEN)) {
+          scheduleFallbackPoll();
+        }
+      }, delay);
+    };
+
+    const connectWs = () => {
+      if (stopped || !wsToken || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+        scheduleFallbackPoll();
+        return;
+      }
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${wsProtocol}//${window.location.host}/api/v1/checkout/ws?token=${encodeURIComponent(wsToken)}`;
+      try {
+        const socket = new WebSocket(wsUrl);
+        ws = socket;
+
+        socket.onopen = () => {
+          if (stopped || ws !== socket) return;
+          wsAttempt = 0;
+          pollAttempt = 0;
+          setWsConnected(true);
+          clearPollTimer();
+          if (pingTimer !== null) window.clearInterval(pingTimer);
+          pingTimer = window.setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
+              try {
+                socket.send('ping');
+              } catch {
+                // ignore
+              }
+            }
+          }, 25_000);
+        };
+
+        socket.onmessage = (ev) => {
+          if (stopped || typeof ev.data !== 'string' || ev.data === 'pong') return;
+          try {
+            const msg = JSON.parse(ev.data) as {
+              type?: string;
+              event?: string;
+              data?: CheckoutStatusResponse & { status?: string };
+            };
+            if (msg.type !== 'realtime' || !msg.data) return;
+            if (msg.event === 'PAYMENT_VERIFIED') {
+              applyStatusData({ ...msg.data, status: 'VERIFIED' });
+            } else if (
+              msg.event === 'CHECKOUT_SNAPSHOT' ||
+              msg.event === 'QUEUE_UPDATED' ||
+              msg.event === 'ORDER_UPDATED'
+            ) {
+              applyStatusData(msg.data);
+            }
+          } catch {
+            // ignore non-JSON frames
+          }
+        };
+
+        socket.onclose = () => {
+          if (pingTimer !== null) {
+            window.clearInterval(pingTimer);
+            pingTimer = null;
+          }
+          if (ws === socket) ws = null;
+          if (stopped) return;
+          setWsConnected(false);
+          scheduleFallbackPoll();
+          const backoffMs = Math.min(30_000, 2_000 * Math.pow(2, wsAttempt));
+          wsAttempt += 1;
+          reconnectTimer = window.setTimeout(connectWs, backoffMs);
+        };
+
+        socket.onerror = () => {
+          try {
+            socket.close();
+          } catch {
+            // ignore
+          }
+        };
+      } catch {
+        setWsConnected(false);
+        scheduleFallbackPoll();
+      }
+    };
+
+    const handleResume = () => {
+      if (stopped || (typeof document !== 'undefined' && document.hidden)) return;
+      void checkStatus();
+      if (!ws && wsToken) {
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        connectWs();
+      }
+    };
+
+    connectWs();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleResume);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleResume);
+    }
+
+    return () => {
+      stopped = true;
+      setWsConnected(false);
+      clearPollTimer();
+      if (pingTimer !== null) window.clearInterval(pingTimer);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (ws) {
+        try {
+          ws.close(1000, 'Unmount');
+        } catch {
+          // ignore
+        }
+        ws = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResume);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleResume);
+      }
+    };
+  }, [merchantId, orderId, trxId, expectedAmount, pollStatus, wsToken, meta.name, onVerified, onStatusChange]);
 
   const canEditTrx = Boolean(onEditSubmission) && submitAttempts < maxSubmitAttempts;
 
@@ -543,13 +699,29 @@ export function PollingStatus({
       )}
 
       <div className="space-y-1.5 max-w-sm">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-background-secondary-default border border-border-button-default text-[11px] font-medium text-text-secondary">
+          <span
+            className={`size-1.5 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`}
+          />
+          <span>
+            {wsConnected
+              ? 'Live push connected (zero-polling)'
+              : 'Auto-sync active'}
+          </span>
+        </div>
         <h3 className="text-title-3-semibold text-text-primary">
-          {isManualReview ? 'Payment submitted' : 'Verifying payment...'}
+          {isManualReview
+            ? 'Payment submitted'
+            : deviceOnline === false
+              ? 'Waiting for verification (App Offline)'
+              : 'Verifying payment...'}
         </h3>
         <p className="text-body-regular text-text-secondary">
           {isManualReview
             ? formatEscalationLabel(escalationReason)
-            : `Checking your ${meta.name} Transaction ID. This updates automatically.`}
+            : deviceOnline === false
+              ? `Your ${meta.name} payment is safely recorded while the admin's Orbit Pay app is offline. Keep this page open — it will update automatically as soon as the app reconnects or an admin verifies it.`
+              : `Checking your ${meta.name} Transaction ID. This updates automatically.`}
         </p>
       </div>
 

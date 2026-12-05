@@ -285,6 +285,17 @@ async function expireUnsubmittedOpenSessions(db: AppDb, env: Env, now: Date): Pr
     ).catch((err) => {
       console.warn('[Cron payment.expired Webhook Error]:', err);
     });
+
+    emitMerchantRealtimeEvent(
+      env,
+      'ORDER_UPDATED',
+      {
+        paymentIntentId: intent.id,
+        orderId: intent.externalRefId,
+        status: 'EXPIRED',
+      },
+      merchant.id
+    );
   }
 
   // Only expire unsubmitted OPEN checkout sessions; SUBMITTED sessions remain until verified/escalated/rejected
