@@ -449,6 +449,12 @@ router.post('/seed-demo', requireAdminAuth, async (c) => {
       webhookUrl: 'https://ecom.orbitsaas.cloud/payment/v1',
       gracePeriodMinutes: 60,
     },
+    {
+      id: 'mer_live_nuzain_04',
+      storeName: 'Nuzain',
+      webhookUrl: 'https://nuzainbd.orbitsaas.cloud/payment/v1',
+      gracePeriodMinutes: 60,
+    },
   ];
 
   const seeded = [];

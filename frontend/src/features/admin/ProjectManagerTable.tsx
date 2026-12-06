@@ -228,7 +228,7 @@ export function ProjectManagerTable({
               onClick={handleSeedDemo}
               isLoading={seedMutation.isPending}
               leadingIcon={RiSparklingLine}
-              title="Populates realistic client storefronts (Orbit Luxe, NewznBD, Orbit Cloud Store)"
+              title="Populates realistic client storefronts (Orbit Luxe, NewznBD, Orbit Cloud Store, Nuzain)"
             >
               Seed Demo Stores
             </Button>
