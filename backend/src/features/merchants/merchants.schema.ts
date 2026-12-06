@@ -64,8 +64,13 @@ export const verifySetupUnlockOtpSchema = z.object({
   otpId: z.string().trim().min(1).max(120).optional(),
 });
 
+export const testMerchantWebhookSchema = z.object({
+  webhookUrl: optionalWebhookUrl,
+});
+
 export type UpdateMerchantSettingsInput = z.infer<typeof updateMerchantSettingsSchema>;
 export type RotateKeysInput = z.infer<typeof rotateKeysSchema>;
 export type RegisterMerchantInput = z.infer<typeof registerMerchantSchema>;
 export type ListMerchantWebhooksQuery = z.infer<typeof listMerchantWebhooksQuerySchema>;
 export type VerifySetupUnlockOtpInput = z.infer<typeof verifySetupUnlockOtpSchema>;
+export type TestMerchantWebhookInput = z.infer<typeof testMerchantWebhookSchema>;

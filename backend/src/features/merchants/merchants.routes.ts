@@ -10,6 +10,7 @@ import {
   listMerchantWebhooksQuerySchema,
   registerMerchantSchema,
   rotateKeysSchema,
+  testMerchantWebhookSchema,
   updateMerchantSettingsSchema,
   verifySetupUnlockOtpSchema,
 } from './merchants.schema';
@@ -163,18 +164,20 @@ router.post(
 
 /**
  * POST /api/v1/merchants/webhook/test
- * Dispatches a signed `webhook.test` event to the merchant's configured webhookUrl.
+ * Dispatches a signed `webhook.test` event to the configured (or validated override) webhookUrl.
  */
 router.post(
   '/webhook/test',
   authMerchantMiddleware,
   requireOwnerRoleMiddleware,
-  requireMerchantWideScopeMiddleware,
   async (c) => {
   await assertSetupUnlockedForJwt(c);
   const db = c.get('db');
   const merchant = c.get('merchant')!;
-  const result = await sendMerchantTestWebhook(db, c.env, merchant);
+  const project = c.get('project');
+  const rawBody = await c.req.json().catch(() => ({}));
+  const input = testMerchantWebhookSchema.parse(rawBody && typeof rawBody === 'object' ? rawBody : {});
+  const result = await sendMerchantTestWebhook(db, c.env, merchant, project, input.webhookUrl);
   return c.json({ success: true, data: result });
 });
 

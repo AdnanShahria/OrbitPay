@@ -1,6 +1,12 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
-import { merchants, webhookDeliveries, type AccountMode, type MerchantRecord } from '../../db/schema';
+import {
+  merchants,
+  webhookDeliveries,
+  type AccountMode,
+  type MerchantProjectRecord,
+  type MerchantRecord,
+} from '../../db/schema';
 import {
   generateDeviceApiKey,
   generateMerchantApiKey,
@@ -19,6 +25,7 @@ import {
   toSafeMerchantSlug,
 } from '../../shared/slug';
 import type { Env } from '../../shared/types';
+import { resolveEffectiveProjectConfig } from '../projects/projects.service';
 import { dispatchWebhook } from '../webhooks/webhook.dispatcher';
 import type {
   ListMerchantWebhooksQuery,
@@ -331,16 +338,32 @@ export async function registerMerchant(
 }
 
 /**
- * Sends a signed `webhook.test` event to the merchant's configured webhookUrl.
+ * Sends a signed `webhook.test` event to the merchant/project configured webhookUrl
+ * or an SSRF-validated override webhookUrl provided in the request body.
  */
 export async function sendMerchantTestWebhook(
   db: AppDb,
   env: Env,
-  merchant: MerchantRecord
+  merchant: MerchantRecord,
+  project?: MerchantProjectRecord | null,
+  requestedWebhookUrl?: string
 ) {
-  if (!merchant.webhookUrl?.trim()) {
-    throw new BadRequestError('Merchant webhookUrl is not configured');
+  const effective = resolveEffectiveProjectConfig(merchant, project);
+  const overrideUrl = requestedWebhookUrl?.trim() || '';
+  const configuredUrl = effective.webhookUrl.trim();
+  const targetUrl = overrideUrl || configuredUrl;
+  if (!targetUrl) {
+    throw new BadRequestError(
+      project ? 'Project or merchant webhookUrl is not configured' : 'Merchant webhookUrl is not configured'
+    );
   }
+
+  if (overrideUrl) {
+    validateSafeWebhookUrl(overrideUrl, env, effective.allowedCallbackOrigins);
+  }
+
+  const targetUrlOverride =
+    overrideUrl || (project?.webhookUrl.trim() ? project.webhookUrl.trim() : null);
 
   const result = await dispatchWebhook(
     db,
@@ -348,18 +371,32 @@ export async function sendMerchantTestWebhook(
     'webhook.test',
     {
       merchantId: merchant.id,
-      storeName: merchant.storeName,
+      ...(project ? { projectId: project.id } : {}),
+      storeName: effective.appName,
       externalOrderId: `TEST_${Date.now()}`,
       message: 'ORBIT Payment Hub v2 webhook connectivity verification',
       timestamp: Date.now(),
     },
     1,
     undefined,
+    targetUrlOverride,
+    env,
     undefined,
-    env
+    project
+      ? {
+          projectId: project.id,
+          webhookSecretOverride: effective.webhookSecret,
+          allowedOriginsOverride: effective.allowedCallbackOrigins,
+        }
+      : undefined
   );
 
-  return result;
+  return {
+    ...result,
+    delivered: result.success,
+    responseStatus: result.statusCode,
+    status: result.success ? 'DELIVERED' : 'FAILED',
+  };
 }
 
 /**
