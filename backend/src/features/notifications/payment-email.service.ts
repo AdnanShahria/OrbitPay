@@ -12,6 +12,7 @@ import type { Env } from '../../shared/types';
 const PLACEHOLDER_EMAIL = 'buyer@orbitsaas.cloud';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVOICE_IDEMPOTENCY_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const ORBIT_PAY_SENDER_NAME = 'Orbit Pay';
 
 export interface ParsedCustomerInfo {
   name?: string;
@@ -343,34 +344,36 @@ function buildSubmittedEmailContent(
   params: PaymentSubmittedEmailParams,
   _recipientEmail: string
 ): { subject: string; html: string; text: string } {
-  const storeName = params.storeName?.trim() || 'ORBIT Pay';
+  const merchantName = params.storeName?.trim() || '';
+  const showMerchantRow = Boolean(merchantName && merchantName.toLowerCase() !== 'orbit pay');
   const statusText =
     params.status === 'MANUAL_REVIEW_REQUIRED' ? 'under review' : 'pending verification';
   const statusBadge =
     params.status === 'MANUAL_REVIEW_REQUIRED' ? 'Under Review' : 'Pending Verification';
   const subtitle =
     params.status === 'MANUAL_REVIEW_REQUIRED'
-      ? 'Your payment has been received and is currently under review.'
-      : 'Your payment details have been submitted and are being verified.';
+      ? `Your payment${showMerchantRow ? ` for ${merchantName}` : ''} has been received by Orbit Pay and is currently under review.`
+      : `Your payment details${showMerchantRow ? ` for ${merchantName}` : ''} have been submitted to Orbit Pay and are being verified.`;
 
   const invoiceId = buildInvoiceNumber({
-    storeName,
+    storeName: ORBIT_PAY_SENDER_NAME,
     customerName: params.customerName,
     amount: params.amount,
     statusText,
   });
 
   const rows: Array<[string, string]> = [
+    ...(showMerchantRow ? [['Merchant', merchantName] as [string, string]] : []),
     ...(params.customerName?.trim() ? [['Name', params.customerName.trim()] as [string, string]] : []),
     ['Amount', formatBdt(params.amount)],
     ['Method', formatProviderLabel(params.provider)],
     ['Transaction ID', params.trxId?.trim() || '—'],
-    ['Mobile Number', params.senderNumber?.trim() || '—'],
+    ['Sender Number', params.senderNumber?.trim() || '—'],
     ['Status', statusBadge],
   ];
 
   return renderMinimalReceiptEmail({
-    storeName,
+    storeName: ORBIT_PAY_SENDER_NAME,
     invoiceId,
     statusBadge,
     isVerified: false,
@@ -387,27 +390,31 @@ function buildVerifiedInvoiceContent(
   _recipientEmail: string,
   invoiceId: string
 ): { subject: string; html: string; text: string } {
-  const storeName = params.storeName?.trim() || 'ORBIT Pay';
+  const merchantName = params.storeName?.trim() || '';
+  const showMerchantRow = Boolean(merchantName && merchantName.toLowerCase() !== 'orbit pay');
   const paidAmount = Number.isFinite(params.paidAmount) ? params.paidAmount : params.baseAmount;
   const senderNumber = params.senderNumber?.trim() || params.customerPhone?.trim() || '—';
 
   const rows: Array<[string, string]> = [
+    ...(showMerchantRow ? [['Merchant', merchantName] as [string, string]] : []),
     ...(params.customerName?.trim() ? [['Name', params.customerName.trim()] as [string, string]] : []),
     ['Amount Paid', formatBdt(paidAmount)],
     ['Method', formatProviderLabel(params.provider)],
     ['Transaction ID', params.trxId?.trim() || '—'],
-    ['Mobile Number', senderNumber],
+    ['Sender Number', senderNumber],
     ['Status', 'Verified'],
   ];
 
   return renderMinimalReceiptEmail({
-    storeName,
+    storeName: ORBIT_PAY_SENDER_NAME,
     invoiceId,
     statusBadge: 'Verified',
     isVerified: true,
     amountFormatted: formatBdt(paidAmount),
     timestamp: formatDisplayTimestamp(params.verifiedAt),
-    subtitle: `Thank you! Your payment to ${storeName} has been verified.`,
+    subtitle: showMerchantRow
+      ? `Thank you! Your payment to ${merchantName} via Orbit Pay has been verified.`
+      : 'Thank you! Your payment via Orbit Pay has been verified.',
     rows,
     subject: invoiceId,
   });
@@ -436,7 +443,9 @@ export async function notifyPaymentSubmittedEmail(
         subject,
         html,
         text,
-        storeName: params.storeName?.trim() || 'Orbit Pay',
+        fromName: ORBIT_PAY_SENDER_NAME,
+        senderName: ORBIT_PAY_SENDER_NAME,
+        storeName: ORBIT_PAY_SENDER_NAME,
         channel: 'payment',
         preferredProvider: 'orbitmail',
       },
@@ -445,6 +454,10 @@ export async function notifyPaymentSubmittedEmail(
         callerId: `payment-submit:${params.merchantId}:${params.externalRefId}`,
       }
     );
+
+    if (!dispatch.success) {
+      console.warn('[OrbitMail Submitted Email Dispatch Failed]:', dispatch.error, dispatch.attempts);
+    }
 
     return {
       sent: dispatch.success,
@@ -490,7 +503,7 @@ export async function notifyPaymentVerifiedInvoiceEmail(
 
     const paidAmount = Number.isFinite(params.paidAmount) ? params.paidAmount : params.baseAmount;
     const invoiceNumber = buildInvoiceNumber({
-      storeName: params.storeName,
+      storeName: ORBIT_PAY_SENDER_NAME,
       customerName: params.customerName,
       amount: paidAmount,
       statusText: 'verified',
@@ -504,7 +517,9 @@ export async function notifyPaymentVerifiedInvoiceEmail(
         subject,
         html,
         text,
-        storeName: params.storeName?.trim() || 'Orbit Pay',
+        fromName: ORBIT_PAY_SENDER_NAME,
+        senderName: ORBIT_PAY_SENDER_NAME,
+        storeName: ORBIT_PAY_SENDER_NAME,
         channel: 'payment',
         preferredProvider: 'orbitmail',
       },
@@ -513,6 +528,10 @@ export async function notifyPaymentVerifiedInvoiceEmail(
         callerId: `payment-invoice:${params.merchantId}:${params.externalRefId}`,
       }
     );
+
+    if (!dispatch.success) {
+      console.warn('[OrbitMail Invoice Email Dispatch Failed]:', dispatch.error, dispatch.attempts);
+    }
 
     if (dispatch.success) {
       const now = new Date();

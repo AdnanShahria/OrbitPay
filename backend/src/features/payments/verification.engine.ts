@@ -167,16 +167,8 @@ export function evaluateSixFactors(params: {
     };
   }
 
-  // F3: Strict Normalized 11-digit BD Sender Number Match
-  const normalizedSmsSender = sanitizePhoneNumber(sms.senderNumber, sms.provider);
-  const normalizedSubmittedSender = sanitizePhoneNumber(params.submittedSender, submittedProvider);
-  if (!normalizedSmsSender || normalizedSmsSender !== normalizedSubmittedSender) {
-    return {
-      ok: false,
-      escalationReason: 'SENDER_MISMATCH',
-      reason: `Sender number mismatch: SMS from ${normalizedSmsSender || 'unknown'}, submitted ${normalizedSubmittedSender}`,
-    };
-  }
+  // F3: Sender number is optional and non-blocking; if TrxID and exact amount match,
+  // auto-verify immediately even when sender mobile number is omitted or differs.
 
   // F4: Exact Amount Policy (No Arbitrary Overpay Auto-Verify)
   if (sms.amount < baseAmount - 0.001) {

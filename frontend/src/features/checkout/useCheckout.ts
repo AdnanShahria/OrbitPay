@@ -214,10 +214,8 @@ export function useCheckout(config: CheckoutConfig) {
   );
   const [selectedProvider, setSelectedProvider] = useState<MfsProvider>('BKASH');
   const [checkoutPhone, setCheckoutPhone] = useState<string>(initialCheckoutPhone);
-  const [useCheckoutNumber, setUseCheckoutNumber] = useState<boolean>(
-    Boolean(initialCheckoutPhone),
-  );
-  const [senderNumber, setSenderNumberState] = useState<string>(initialCheckoutPhone);
+  const [useCheckoutNumber, setUseCheckoutNumber] = useState<boolean>(false);
+  const [senderNumber, setSenderNumberState] = useState<string>('');
   const senderTouchedRef = useRef(false);
   const [paidAmount, setPaidAmount] = useState(() =>
     initialAmount > 0 ? initialAmount.toFixed(2) : '',
@@ -568,10 +566,6 @@ export function useCheckout(config: CheckoutConfig) {
         const hydratedPhone = normalizeCheckoutPhone(data.customerPhone || config.customerPhone);
         if (hydratedPhone) {
           setCheckoutPhone(hydratedPhone);
-          if (!senderTouchedRef.current) {
-            setSenderNumberState(hydratedPhone);
-            setUseCheckoutNumber(true);
-          }
         }
 
         setPaidAmount(
@@ -716,7 +710,7 @@ export function useCheckout(config: CheckoutConfig) {
     [sessionToken],
   );
 
-  // Submit 2-field payment verification (mobile number + TrxID)
+  // Submit payment verification (TrxID compulsory, Sender's mobile number optional)
   const submitPayment = async () => {
     setErrorMessage(null);
     let cleanSender = senderNumber.trim().replace(/[\s-]/g, '');
@@ -734,10 +728,6 @@ export function useCheckout(config: CheckoutConfig) {
       setErrorMessage(
         `${selectedProvider} is currently unavailable. Please choose an active payment method.`,
       );
-      return;
-    }
-    if (!/^01[3-9]\d{8}$/.test(cleanSender)) {
-      setErrorMessage('Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX).');
       return;
     }
     if (!cleanTrx || cleanTrx.length < 5) {

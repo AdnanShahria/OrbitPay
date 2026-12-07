@@ -114,7 +114,10 @@ export function formatCustomSender(
     procEnv?.EMAIL_FROM_NAME ||
     DEFAULT_ORBITMAIL_SENDER_NAME;
   const cleanName = sanitizeDisplayName(senderName ?? fallbackName);
-  return cleanName ? `"${cleanName}" <${address}>` : address;
+  if (!cleanName) return address;
+  return /^[A-Za-z0-9 ._-]+$/.test(cleanName)
+    ? `${cleanName} <${address}>`
+    : `"${cleanName}" <${address}>`;
 }
 
 export function resolveProjectSenderName(
@@ -159,7 +162,6 @@ async function postToOrbitMail(opts: {
       subject: opts.subject,
       html: opts.html,
       ...(opts.text ? { text: opts.text } : {}),
-      ...(opts.replyTo?.trim() ? { reply_to: opts.replyTo.trim() } : {}),
     }),
     signal: AbortSignal.timeout(10000),
   });
@@ -170,7 +172,7 @@ function normalizeEmailPayload(env: Env, req: EmailSendRequest): NormalizedEmail
     .map((addr) => addr.trim())
     .filter(Boolean);
   const defaultName =
-    env.ORBITMAIL_DEFAULT_SENDER_NAME || env.EMAIL_FROM_NAME || DEFAULT_ORBITMAIL_SENDER_NAME;
+    env.ORBITMAIL_DEFAULT_SENDER_NAME || DEFAULT_ORBITMAIL_SENDER_NAME;
   const resolvedName = resolveProjectSenderName(
     req.storeName || defaultName,
     req.channel || 'default',

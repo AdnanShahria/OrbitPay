@@ -514,7 +514,7 @@ export async function ingestDeviceSmsBatch(
         externalRefId: pendingQueueRecord.externalOrderId,
         paymentIntent: intent ?? null,
         resolutionSource,
-        submittedSender: pendingQueueRecord.submittedSender,
+        submittedSender: normalizedSender || pendingQueueRecord.submittedSender,
         paidAmount: msg.amount,
         now: verifiedTime,
       });
@@ -535,7 +535,7 @@ export async function ingestDeviceSmsBatch(
         trxId: normalizedTrxId,
         matchType: sixFactor.matchType,
         customerEmail: pendingQueueRecord.customerEmail,
-        customerPhone: pendingQueueRecord.submittedSender,
+        customerPhone: normalizedSender || pendingQueueRecord.submittedSender,
       });
 
       await incrementWalletVolume(
@@ -636,7 +636,7 @@ export async function ingestDeviceSmsBatch(
                   customerEmail: resolvedCustomer.email,
                   customerName: resolvedCustomer.name,
                   customerPhone:
-                    resolvedCustomer.phone || pendingQueueRecord.submittedSender,
+                    resolvedCustomer.phone || normalizedSender || pendingQueueRecord.submittedSender,
                   baseAmount: effectiveBaseAmount,
                   uniqueAmount: effectiveUniqueAmount,
                   paidAmount: msg.amount,

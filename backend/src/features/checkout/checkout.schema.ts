@@ -32,7 +32,9 @@ export const verifyCheckoutSchema = z.object({
   senderNumber: z
     .string()
     .trim()
-    .min(10, 'Mobile number must be 11 digits (e.g. 017XXXXXXXX)'),
+    .max(30, 'Mobile number is too long')
+    .optional()
+    .or(z.literal('')),
   customerEmail: z.string().trim().email().optional().or(z.literal('')),
   sessionToken: z.string().optional(),
   receiptAssetId: z.string().trim().optional(),

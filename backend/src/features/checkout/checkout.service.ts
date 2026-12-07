@@ -1020,12 +1020,9 @@ export async function verifyCheckoutPayment(
 ): Promise<VerifyResult> {
   const env = typeof fcmServerKeyOrEnv === 'string' ? undefined : fcmServerKeyOrEnv;
   const submittedTrxId = payload.trxId.trim().toUpperCase();
-  const submittedSender = sanitizePhoneNumber(payload.senderNumber, payload.provider);
+  const rawSender = payload.senderNumber?.trim() || '';
+  const submittedSender = rawSender ? sanitizePhoneNumber(rawSender, payload.provider) : '';
   const now = new Date();
-
-  if (!/^01[3-9]\d{8}$/.test(submittedSender)) {
-    throw new BadRequestError('Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX)');
-  }
 
   if (!isValidProviderTrxId(payload.provider, submittedTrxId)) {
     throw new BadRequestError(
@@ -1180,7 +1177,7 @@ export async function verifyCheckoutPayment(
       ? JSON.stringify({
           ...intentCustomer,
           email: payloadRealEmail,
-          ...(intentCustomer.phone ? {} : { phone: submittedSender }),
+          ...(!intentCustomer.phone && submittedSender ? { phone: submittedSender } : {}),
         })
       : undefined;
 
@@ -1224,7 +1221,10 @@ export async function verifyCheckoutPayment(
       status: 'OPEN',
       baseAmount: effectiveBaseAmount,
       uniqueAmount: effectiveUniqueAmount,
-      customerJson: JSON.stringify({ email: effectiveCustomerEmail, phone: submittedSender }),
+      customerJson: JSON.stringify({
+        email: effectiveCustomerEmail,
+        ...(submittedSender ? { phone: submittedSender } : {}),
+      }),
       stateVersion: 1,
       submitAttempts: 1,
       expiresAt: fallbackExpires,
@@ -1404,7 +1404,7 @@ export async function verifyCheckoutPayment(
       externalRefId: payload.orderId,
       paymentIntent: intent,
       resolutionSource: 'AUTO_SMS',
-      submittedSender,
+      submittedSender: matchedSms.senderNumber || submittedSender,
       paidAmount: matchedSms.amount,
       receiptAssetId: effectiveReceiptAssetId,
       receiptUrl: effectiveReceiptUrl,
@@ -1446,7 +1446,7 @@ export async function verifyCheckoutPayment(
       trxId: submittedTrxId,
       matchType: sixFactor.matchType,
       customerEmail: effectiveCustomerEmail,
-      customerPhone: submittedSender,
+      customerPhone: matchedSms.senderNumber || submittedSender || undefined,
     });
 
     const dispatchCtx = await resolveProjectDispatchContext(
@@ -1527,7 +1527,7 @@ export async function verifyCheckoutPayment(
           paymentIntentId: intent.id,
           customerEmail: realCustomerEmail,
           customerName: intentCustomer.name,
-          customerPhone: intentCustomer.phone || submittedSender,
+          customerPhone: intentCustomer.phone || matchedSms.senderNumber || submittedSender,
           baseAmount: effectiveBaseAmount,
           uniqueAmount: effectiveUniqueAmount,
           paidAmount: matchedSms.amount,

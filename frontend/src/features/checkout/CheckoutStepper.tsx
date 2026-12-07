@@ -271,7 +271,8 @@ export function CheckoutStepper({
                 style={{ backgroundColor: meta.color }}
               />
               <h4 className="text-headline-medium text-text-primary truncate">
-                {meta.name} · {mfsActionLabel}
+                {meta.name}{' '}
+                <span className="font-bold text-text-primary">({mfsActionLabel})</span>
               </h4>
             </div>
             <button
@@ -288,7 +289,8 @@ export function CheckoutStepper({
             <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <span className="text-caption-2-medium text-text-tertiary block">
-                  {meta.name} Number ({mfsActionLabel})
+                  {meta.name} Number{' '}
+                  <strong className="font-semibold text-text-primary">({mfsActionLabel})</strong>
                 </span>
                 <span className="font-mono text-title-3-medium text-text-primary tnum block truncate">
                   {isSessionLoading ? '...' : activeWallet?.walletNumber || 'Unavailable'}
@@ -371,14 +373,13 @@ export function CheckoutStepper({
             )}
 
             <Input
-              label={`Your ${meta.name} Mobile Number`}
+              label={`Sender's ${meta.name} Number (Optional)`}
               type="tel"
-              placeholder="017XXXXXXXX"
+              placeholder="017XXXXXXXX (Optional)"
               value={senderNumber}
               onChange={onChangeSenderNumber}
               leadingIcon={RiSmartphoneLine}
               inputClassName="font-mono tnum"
-              isRequired
             />
 
             <Input
