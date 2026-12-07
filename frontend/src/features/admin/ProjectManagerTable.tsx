@@ -304,13 +304,13 @@ export function ProjectManagerTable({
                       <div className="flex flex-col min-w-0">
                         <span
                           title={p.storeName}
-                          className="text-body-medium text-text-primary truncate max-w-[200px]"
+                          className="text-body-medium text-text-primary truncate max-w-50"
                         >
                           {p.storeName}
                         </span>
                         <span
                           title={p.id}
-                          className="text-caption-2-regular font-mono text-text-tertiary truncate max-w-[200px]"
+                          className="text-caption-2-regular font-mono text-text-tertiary truncate max-w-50"
                         >
                           {p.slug ? `/${p.slug}/... · ` : ''}{p.id}
                         </span>
@@ -369,7 +369,7 @@ export function ProjectManagerTable({
 
                   <TableCell>
                     {p.webhookUrl ? (
-                      <div className="flex items-center gap-1.5 max-w-[220px]">
+                      <div className="flex items-center gap-1.5 max-w-55">
                         <span
                           title={p.webhookUrl}
                           className="text-caption-1-medium font-mono text-text-secondary truncate"
@@ -675,7 +675,7 @@ export function ProjectManagerTable({
             <ModalBody className="space-y-4">
               <div className="flex items-end gap-2">
                 <Input
-                  label="Project / Merchant ID"
+                  label="Merchant ID"
                   isReadOnly
                   value={selectedCreds.id}
                   className="flex-1"
@@ -685,7 +685,7 @@ export function ProjectManagerTable({
                   variant="secondary"
                   size="medium"
                   onClick={() =>
-                    handleCopy(selectedCreds.id, 'id', 'Project ID')
+                    handleCopy(selectedCreds.id, 'id', 'Merchant ID')
                   }
                   leadingIcon={
                     copiedKey === 'id' ? RiCheckLine : RiFileCopyLine

@@ -172,6 +172,30 @@ export function ProjectsManagerSection({
             </Button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-caption-1-regular">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-primary-default px-3 py-2 text-text-primary">
+              <span className="font-mono truncate">Merchant ID: {merchantId}</span>
+              <Button
+                variant="secondary"
+                size="xs"
+                iconOnly
+                leadingIcon={copiedKey === 'rot-mer' ? RiCheckLine : RiFileCopyLine}
+                aria-label="Copy Merchant ID"
+                onClick={() => handleCopy(merchantId, 'rot-mer', 'Merchant ID')}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-primary-default px-3 py-2 text-text-primary">
+              <span className="font-mono truncate">
+                Project ID (Optional): {rotatedSecrets.projectId}
+              </span>
+              <Button
+                variant="secondary"
+                size="xs"
+                iconOnly
+                leadingIcon={copiedKey === 'rot-pid' ? RiCheckLine : RiFileCopyLine}
+                aria-label="Copy Project ID"
+                onClick={() => handleCopy(rotatedSecrets.projectId, 'rot-pid', 'Project ID')}
+              />
+            </div>
             {rotatedSecrets.apiKey && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-primary-default px-3 py-2 text-text-primary">
                 <span className="font-mono truncate">{rotatedSecrets.apiKey}</span>
@@ -259,7 +283,10 @@ export function ProjectsManagerSection({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-caption-2-regular text-text-tertiary">
-                      <span className="font-mono text-text-secondary">{proj.id}</span>
+                      <span>
+                        Project ID (Optional):{' '}
+                        <span className="font-mono text-text-secondary">{proj.id}</span>
+                      </span>
                       <span aria-hidden>·</span>
                       <span className="font-mono">slug: {proj.slug}</span>
                       {proj.apiKeyPrefix && (
@@ -278,7 +305,7 @@ export function ProjectsManagerSection({
                       leadingIcon={copiedKey === `id-${proj.id}` ? RiCheckLine : RiFileCopyLine}
                       onClick={() => handleCopy(proj.id, `id-${proj.id}`, 'Project ID')}
                     >
-                      {copiedKey === `id-${proj.id}` ? 'Copied' : 'Copy ID'}
+                      {copiedKey === `id-${proj.id}` ? 'Copied' : 'Copy Project ID'}
                     </Button>
                     <Button
                       variant="secondary"

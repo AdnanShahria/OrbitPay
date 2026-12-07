@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
 import {
   checkoutSessions,
@@ -267,20 +267,28 @@ export async function resolveAuthorizedProject(
   const requireActive = options?.requireActive !== false;
 
   if (options?.projectAuthScoped && authProject) {
-    if (requestedId && requestedId !== authProject.id) {
+    if (
+      requestedId &&
+      requestedId !== authProject.id &&
+      requestedId.toLowerCase() !== authProject.slug.toLowerCase()
+    ) {
       throw new ForbiddenError('Project credentials cannot access or create records for another project');
     }
     return authProject;
   }
 
   if (requestedId) {
+    const idOrSlug = or(
+      eq(merchantProjects.id, requestedId),
+      sql`lower(${merchantProjects.slug}) = ${requestedId.toLowerCase()}`
+    );
     const cond = requireActive
       ? and(
-          eq(merchantProjects.id, requestedId),
+          idOrSlug,
           eq(merchantProjects.merchantId, merchantId),
           eq(merchantProjects.isActive, true)
         )
-      : and(eq(merchantProjects.id, requestedId), eq(merchantProjects.merchantId, merchantId));
+      : and(idOrSlug, eq(merchantProjects.merchantId, merchantId));
     const rows = await db.select().from(merchantProjects).where(cond).limit(1);
     if (!rows[0]) {
       throw new BadRequestError(`Project '${requestedId}' not found or inactive for this merchant`);

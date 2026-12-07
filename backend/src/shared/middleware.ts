@@ -1,6 +1,6 @@
 import type { MiddlewareHandler, ErrorHandler, Context } from 'hono';
 import { ZodError } from 'zod';
-import { eq, and, isNull, gt } from 'drizzle-orm';
+import { eq, and, isNull, gt, or, sql } from 'drizzle-orm';
 import { getDb, type AppDb } from '../db/client';
 import { ensureRuntimeSchema } from '../db/bootstrap';
 import {
@@ -194,12 +194,16 @@ async function attachOptionalProjectContext(
   projectIdHeader?: string
 ): Promise<void> {
   if (!projectIdHeader) return;
+  const normalized = projectIdHeader.trim();
   const rows = await db
     .select()
     .from(merchantProjects)
     .where(
       and(
-        eq(merchantProjects.id, projectIdHeader),
+        or(
+          eq(merchantProjects.id, normalized),
+          sql`lower(${merchantProjects.slug}) = ${normalized.toLowerCase()}`
+        ),
         eq(merchantProjects.merchantId, merchantId),
         eq(merchantProjects.isActive, true)
       )
@@ -212,6 +216,14 @@ async function attachOptionalProjectContext(
   }
   c.set('project', project);
   c.set('projectId', project.id);
+}
+
+function buildMerchantIdOrSlugCondition(merchantIdOrSlug: string) {
+  const normalized = merchantIdOrSlug.trim();
+  return or(
+    eq(merchants.id, normalized),
+    sql`lower(${merchants.slug}) = ${normalized.toLowerCase()}`
+  );
 }
 
 /**
@@ -247,7 +259,11 @@ export const authMerchantMiddleware: MiddlewareHandler<AppContextEnv> = async (c
   if (candidateApiKey) {
     const apiKeyHash = await hashSha256(candidateApiKey);
     const apiConditions = merchantIdHeader
-      ? and(eq(merchants.id, merchantIdHeader), eq(merchants.apiKeyHash, apiKeyHash), eq(merchants.isActive, true))
+      ? and(
+          buildMerchantIdOrSlugCondition(merchantIdHeader),
+          eq(merchants.apiKeyHash, apiKeyHash),
+          eq(merchants.isActive, true)
+        )
       : and(eq(merchants.apiKeyHash, apiKeyHash), eq(merchants.isActive, true));
 
     const results = await db.select().from(merchants).where(apiConditions).limit(1);
@@ -269,11 +285,19 @@ export const authMerchantMiddleware: MiddlewareHandler<AppContextEnv> = async (c
       .limit(1);
     const project: MerchantProjectRecord | undefined = projectRows[0];
     if (project) {
-      if (projectIdHeader && projectIdHeader !== project.id) {
+      if (
+        projectIdHeader &&
+        projectIdHeader !== project.id &&
+        projectIdHeader.toLowerCase() !== project.slug.toLowerCase()
+      ) {
         throw new ForbiddenError('Project API key cannot access another project');
       }
       const parentConditions = merchantIdHeader
-        ? and(eq(merchants.id, project.merchantId), eq(merchants.id, merchantIdHeader), eq(merchants.isActive, true))
+        ? and(
+            eq(merchants.id, project.merchantId),
+            buildMerchantIdOrSlugCondition(merchantIdHeader),
+            eq(merchants.isActive, true)
+          )
         : and(eq(merchants.id, project.merchantId), eq(merchants.isActive, true));
       const parentRows = await db.select().from(merchants).where(parentConditions).limit(1);
       const parentMerchant = parentRows[0];
@@ -303,7 +327,11 @@ export const authMerchantMiddleware: MiddlewareHandler<AppContextEnv> = async (c
   }
 
   const conditions = merchantIdHeader
-    ? and(eq(merchants.id, merchantIdHeader), eq(merchants.webhookSecret, secret), eq(merchants.isActive, true))
+    ? and(
+        buildMerchantIdOrSlugCondition(merchantIdHeader),
+        eq(merchants.webhookSecret, secret),
+        eq(merchants.isActive, true)
+      )
     : and(eq(merchants.webhookSecret, secret), eq(merchants.isActive, true));
 
   const results = await db.select().from(merchants).where(conditions).limit(1);
@@ -325,13 +353,17 @@ export const authMerchantMiddleware: MiddlewareHandler<AppContextEnv> = async (c
     .limit(1);
   const projectBySecret = projectBySecretRows[0];
   if (projectBySecret) {
-    if (projectIdHeader && projectIdHeader !== projectBySecret.id) {
+    if (
+      projectIdHeader &&
+      projectIdHeader !== projectBySecret.id &&
+      projectIdHeader.toLowerCase() !== projectBySecret.slug.toLowerCase()
+    ) {
       throw new ForbiddenError('Project webhook secret cannot access another project');
     }
     const parentConditions = merchantIdHeader
       ? and(
           eq(merchants.id, projectBySecret.merchantId),
-          eq(merchants.id, merchantIdHeader),
+          buildMerchantIdOrSlugCondition(merchantIdHeader),
           eq(merchants.isActive, true)
         )
       : and(eq(merchants.id, projectBySecret.merchantId), eq(merchants.isActive, true));

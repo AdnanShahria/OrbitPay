@@ -131,6 +131,8 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
   const [subProjectError, setSubProjectError] = useState<string | null>(null);
   const [newSubProjectCreds, setNewSubProjectCreds] = useState<{
     label: string;
+    merchantId: string;
+    projectId: string;
     apiKey?: string;
     webhookSecret?: string;
   } | null>(null);
@@ -236,10 +238,12 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
         });
         setNewSubProjectCreds({
           label: res.project.name,
+          merchantId: project?.id || res.project.merchantId,
+          projectId: res.project.id,
           apiKey: res.credentials.apiKey,
           webhookSecret: res.credentials.webhookSecret,
         });
-        toast.success(`Project '${res.project.name}' added under ${project?.id}`);
+        toast.success(`Sub-project '${res.project.name}' added under Merchant ID ${project?.id}`);
       }
       resetSubProjectForm();
       setShowAddSubProject(false);
@@ -456,9 +460,19 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-caption-1-regular">
                 <div className="space-y-0.5">
                   <span className="text-caption-2-medium text-text-tertiary block">
-                    Project ID
+                    Merchant ID
                   </span>
-                  <span className="font-mono text-text-primary break-all">{project.id}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-text-primary break-all">{project.id}</span>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      leadingIcon={copiedId === 'merchant-id' ? RiCheckLine : RiFileCopyLine}
+                      aria-label="Copy Merchant ID"
+                      onClick={() => handleCopyUrl(project.id, 'merchant-id', 'Merchant ID')}
+                    />
+                  </div>
                 </div>
                 <div className="space-y-0.5">
                   <span className="text-caption-2-medium text-text-tertiary block">
@@ -640,6 +654,36 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
                     </Button>
                   </div>
                   <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-background-primary-default px-2.5 py-1.5 text-text-primary">
+                      <span className="font-mono text-caption-2-regular truncate">
+                        Merchant ID: {newSubProjectCreds.merchantId}
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        iconOnly
+                        leadingIcon={copiedId === 'sp-mer' ? RiCheckLine : RiFileCopyLine}
+                        aria-label="Copy Merchant ID"
+                        onClick={() =>
+                          handleCopyUrl(newSubProjectCreds.merchantId, 'sp-mer', 'Merchant ID')
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-background-primary-default px-2.5 py-1.5 text-text-primary">
+                      <span className="font-mono text-caption-2-regular truncate">
+                        Project ID (Optional): {newSubProjectCreds.projectId}
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        iconOnly
+                        leadingIcon={copiedId === 'sp-pid' ? RiCheckLine : RiFileCopyLine}
+                        aria-label="Copy Project ID"
+                        onClick={() =>
+                          handleCopyUrl(newSubProjectCreds.projectId, 'sp-pid', 'Project ID')
+                        }
+                      />
+                    </div>
                     {newSubProjectCreds.apiKey && (
                       <div className="flex items-center justify-between gap-2 rounded-lg bg-background-primary-default px-2.5 py-1.5 text-text-primary">
                         <span className="font-mono text-caption-2-regular truncate">
@@ -865,10 +909,28 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
                                   : 'Common Pool'}
                               </Chip>
                             </div>
-                            <span className="font-mono text-caption-2-regular text-text-tertiary block">
-                              {sp.id} · slug: {sp.slug}
-                              {sp.webhookUrl ? ` · ${sp.webhookUrl}` : ''}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-caption-2-regular text-text-tertiary">
+                              <span>
+                                Project ID (Optional):{' '}
+                                <strong className="text-text-secondary font-medium">{sp.id}</strong>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyUrl(sp.id, `sp-id-${sp.id}`, 'Project ID')}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-background-secondary-default hover:bg-background-secondary-hover text-text-primary cursor-pointer"
+                                title="Copy Project ID"
+                              >
+                                {copiedId === `sp-id-${sp.id}` ? (
+                                  <RiCheckLine className="size-3" aria-hidden />
+                                ) : (
+                                  <RiFileCopyLine className="size-3" aria-hidden />
+                                )}
+                                <span>{copiedId === `sp-id-${sp.id}` ? 'Copied' : 'Copy ID'}</span>
+                              </button>
+                              <span aria-hidden>·</span>
+                              <span>slug: {sp.slug}</span>
+                              {sp.webhookUrl && <span>· {sp.webhookUrl}</span>}
+                            </div>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1">
@@ -893,6 +955,8 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
                                   });
                                   setNewSubProjectCreds({
                                     label: sp.name,
+                                    merchantId: project.id,
+                                    projectId: sp.id,
                                     apiKey: res.apiKey,
                                     webhookSecret: res.webhookSecret,
                                   });

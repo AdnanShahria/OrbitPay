@@ -143,7 +143,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
       return;
     }
     if (trimmedId && (trimmedId.length < 3 || !/^[a-z0-9_-]+$/i.test(trimmedId))) {
-      setValidationError('Project ID must be at least 3 characters using only letters, numbers, "-" or "_".');
+      setValidationError('Merchant ID must be at least 3 characters using only letters, numbers, "-" or "_".');
       return;
     }
     if (!Number.isInteger(parsedGrace) || parsedGrace < 5 || parsedGrace > 1440) {
@@ -382,7 +382,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
             <div className="space-y-3.5">
               <div className="flex items-end gap-2">
                 <Input
-                  label="Project / Merchant ID"
+                  label="Merchant ID"
                   isReadOnly
                   value={createdResult.id}
                   className="flex-1"
@@ -392,7 +392,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
                   variant="secondary"
                   size="medium"
                   onClick={() =>
-                    handleCopy(createdResult.id, 'id', 'Project ID')
+                    handleCopy(createdResult.id, 'id', 'Merchant ID')
                   }
                   leadingIcon={
                     copiedKey === 'id' ? RiCheckLine : RiFileCopyLine
@@ -581,11 +581,11 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Project ID (Slug - Optional)"
-                placeholder="Leave blank to auto-generate"
+                label="Merchant ID (Optional)"
+                placeholder="Leave blank to auto-generate (mer_live_...)"
                 value={projectId}
                 onChange={setProjectId}
-                hint="3+ chars: letters, numbers, - or _."
+                hint="3+ chars: letters, numbers, - or _. Sub-projects (optional) can be added inside."
                 leadingIcon={RiHashtag}
                 inputClassName="font-mono"
               />
