@@ -28,6 +28,8 @@ export const notifyOrderSchema = z.object({
   baseAmount: z.number().nonnegative('Base amount must be zero or positive'),
   uniqueAmount: z.number().positive().optional(),
   paidAmount: z.number().nonnegative().optional(),
+  prepaidAmount: z.number().nonnegative().optional(),
+  dueAmount: z.number().nonnegative().optional(),
   trxId: z.string().trim().optional(),
   storeCallbackUrl: z.string().url('Valid callback URL required').optional().or(z.literal('')),
   metadata: z.record(z.unknown()).optional(),

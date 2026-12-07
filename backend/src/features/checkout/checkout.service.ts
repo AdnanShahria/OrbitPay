@@ -38,8 +38,10 @@ import type { AppContextEnv, Env } from '../../shared/types';
 import { reserveUniqueCheckoutSession } from '../payments/payments.service';
 import {
   computeDeviceOnlineStatus,
+  computeVerifiedOrderAmounts,
   evaluateSixFactors,
   executeAtomicVerificationCas,
+  extractPartialPaymentSummary,
   isValidProviderTrxId,
   parseActionsList,
   parseDisplayMetadata,
@@ -150,6 +152,10 @@ export interface VerifyResult {
   baseAmount?: number;
   uniqueAmount?: number;
   paidAmount?: number;
+  prepaidAmount?: number;
+  dueAmount?: number;
+  totalOrderAmount?: number | null;
+  paymentPlan?: string | null;
   matchType?: MatchType;
   provider?: string;
   customerEmail?: string | null;
@@ -539,6 +545,17 @@ export async function getPublicCheckoutSession(
       )
     : null;
 
+  let intentMetadata: Record<string, unknown> | null = null;
+  try {
+    intentMetadata = intent?.metadataJson ? JSON.parse(intent.metadataJson) : null;
+  } catch {
+    intentMetadata = null;
+  }
+  const partialSummary = extractPartialPaymentSummary(
+    intent?.metadataJson,
+    intent?.baseAmount ?? session.baseAmount
+  );
+
   return {
     sessionId: session.id,
     paymentIntentId: intent?.id ?? session.paymentIntentId ?? null,
@@ -555,6 +572,10 @@ export async function getPublicCheckoutSession(
     baseAmount: session.baseAmount,
     uniqueAmount: session.uniqueAmount,
     offsetCents: session.offsetCents,
+    paymentPlan: partialSummary.paymentPlan,
+    totalOrderAmount: partialSummary.totalOrderAmount,
+    dueAmount: partialSummary.dueOnDelivery,
+    metadata: intentMetadata,
     provider: intent?.provider ?? session.provider,
     allowedProviders,
     verificationMode: intent?.verificationMode ?? effective.verificationMode,
@@ -1126,6 +1147,11 @@ export async function verifyCheckoutPayment(
     realCustomerEmail || activeSession?.customerEmail || 'buyer@orbitsaas.cloud';
 
   if (intent?.status === 'VERIFIED') {
+    const verifiedAmounts = computeVerifiedOrderAmounts({
+      baseAmount: intent.baseAmount,
+      paidAmount: intent.paidAmount ?? intent.uniqueAmount,
+      metadataJson: intent.metadataJson,
+    });
     return {
       status: 'VERIFIED',
       paymentIntentId: intent.id,
@@ -1134,6 +1160,10 @@ export async function verifyCheckoutPayment(
       baseAmount: intent.baseAmount,
       uniqueAmount: intent.uniqueAmount,
       paidAmount: intent.paidAmount ?? intent.uniqueAmount,
+      prepaidAmount: verifiedAmounts.prepaidAmount,
+      dueAmount: verifiedAmounts.dueAmount,
+      totalOrderAmount: verifiedAmounts.totalOrderAmount,
+      paymentPlan: verifiedAmounts.paymentPlan,
       matchType: intent.matchType ?? 'EXACT_UNIQUE',
       provider: intent.provider ?? payload.provider,
       customerEmail: realCustomerEmail,
@@ -1435,7 +1465,7 @@ export async function verifyCheckoutPayment(
         )
       );
 
-    await syncVerifiedOrderAndSession(db, {
+    const syncResult = await syncVerifiedOrderAndSession(db, {
       merchantId: merchant.id,
       projectId: intent.projectId ?? activeSession?.projectId ?? null,
       externalOrderId: payload.orderId,
@@ -1447,6 +1477,7 @@ export async function verifyCheckoutPayment(
       matchType: sixFactor.matchType,
       customerEmail: effectiveCustomerEmail,
       customerPhone: matchedSms.senderNumber || submittedSender || undefined,
+      metadataJson: intent.metadataJson,
     });
 
     const dispatchCtx = await resolveProjectDispatchContext(
@@ -1475,6 +1506,13 @@ export async function verifyCheckoutPayment(
       baseAmount: effectiveBaseAmount,
       uniqueAmount: effectiveUniqueAmount,
       paidAmount: matchedSms.amount,
+      prepaidAmount: syncResult.prepaidAmount,
+      dueAmount: syncResult.dueAmount,
+      orderPaymentStatus: syncResult.paymentStatus,
+      ...(syncResult.totalOrderAmount !== null
+        ? { totalOrderAmount: syncResult.totalOrderAmount }
+        : {}),
+      ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
       matchType: sixFactor.matchType,
       senderNumber: matchedSms.senderNumber,
       resolutionSource: 'AUTO_SMS',
@@ -1483,6 +1521,8 @@ export async function verifyCheckoutPayment(
       callbackUrl: intent.callbackUrl,
       verifiedAt: now.getTime(),
     };
+
+    const partialSuffix = syncResult.dueAmount > 0.01 ? ` • Due ৳${syncResult.dueAmount}` : '';
 
     safeWaitUntil(
       ctx,
@@ -1508,16 +1548,22 @@ export async function verifyCheckoutPayment(
           category: display.category || intent.vertical,
           referenceLabel: display.referenceLabel,
           title: 'Payment Verified',
-          subtitle: display.subtitle || `TrxID ${submittedTrxId}`,
+          subtitle: `${display.subtitle || `TrxID ${submittedTrxId}`}${partialSuffix}`,
           amountFormatted: `৳${matchedSms.amount}`,
           provider: matchedSms.provider,
           paymentStatus: 'VERIFIED',
           adminDeepLink: display.adminDeepLink,
           actions,
+          extraData: {
+            prepaidAmount: String(syncResult.prepaidAmount),
+            dueAmount: String(syncResult.dueAmount),
+            orderPaymentStatus: syncResult.paymentStatus,
+            ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
+          },
         }),
         sendTelegramOfficeAlert(
           merchant,
-          `✅ Auto-Verified [${display.appName || dispatchCtx.effective.appName}]\nRef: ${payload.orderId}\nAmount: ৳${matchedSms.amount} (${matchedSms.provider})\nTrxID: ${submittedTrxId}`,
+          `✅ Auto-Verified [${display.appName || dispatchCtx.effective.appName}]\nRef: ${payload.orderId}\nAmount: ৳${matchedSms.amount}${syncResult.dueAmount > 0.01 ? ` (Prepaid ৳${syncResult.prepaidAmount} • Due ৳${syncResult.dueAmount})` : ''} (${matchedSms.provider})\nTrxID: ${submittedTrxId}`,
           dispatchCtx.project
         ),
         notifyPaymentVerifiedInvoiceEmail(db, env, {
@@ -1552,6 +1598,10 @@ export async function verifyCheckoutPayment(
       baseAmount: effectiveBaseAmount,
       uniqueAmount: effectiveUniqueAmount,
       paidAmount: matchedSms.amount,
+      prepaidAmount: syncResult.prepaidAmount,
+      dueAmount: syncResult.dueAmount,
+      totalOrderAmount: syncResult.totalOrderAmount,
+      paymentPlan: syncResult.paymentPlan,
       matchType: sixFactor.matchType,
       provider: matchedSms.provider,
       customerEmail: realCustomerEmail,
@@ -1799,6 +1849,10 @@ export async function getCheckoutStatus(
   paymentIntentId?: string;
   trxId?: string;
   amount?: number;
+  prepaidAmount?: number;
+  dueAmount?: number;
+  totalOrderAmount?: number | null;
+  paymentPlan?: string | null;
   matchType?: string | null;
   escalationReason?: string | null;
   receiptUrl?: string | null;
@@ -1817,11 +1871,20 @@ export async function getCheckoutStatus(
       extractCustomerFromJson(intent.customerJson).email
     );
     if (intent.status === 'VERIFIED') {
+      const verifiedAmounts = computeVerifiedOrderAmounts({
+        baseAmount: intent.baseAmount,
+        paidAmount: intent.paidAmount ?? intent.uniqueAmount,
+        metadataJson: intent.metadataJson,
+      });
       return {
         status: 'VERIFIED',
         paymentIntentId: intent.id,
         trxId: intent.trxId || undefined,
         amount: intent.paidAmount ?? intent.uniqueAmount,
+        prepaidAmount: verifiedAmounts.prepaidAmount,
+        dueAmount: verifiedAmounts.dueAmount,
+        totalOrderAmount: verifiedAmounts.totalOrderAmount,
+        paymentPlan: verifiedAmounts.paymentPlan,
         matchType: intent.matchType,
         receiptUrl: intent.receiptUrl,
         customerEmail,

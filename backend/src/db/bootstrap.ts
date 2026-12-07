@@ -114,6 +114,8 @@ const CORE_TABLE_STATEMENTS: readonly string[] = [
     \`base_amount\` real NOT NULL,
     \`unique_amount\` real,
     \`paid_amount\` real,
+    \`prepaid_amount\` real DEFAULT 0 NOT NULL,
+    \`due_amount\` real DEFAULT 0 NOT NULL,
     \`trx_id\` text,
     \`match_type\` text,
     \`store_callback_url\` text,
@@ -401,6 +403,10 @@ const ALTER_COLUMN_STATEMENTS: readonly string[] = [
   `ALTER TABLE \`verification_queue\` ADD COLUMN \`project_id\` text`,
   `ALTER TABLE \`merchant_orders\` ADD COLUMN \`project_id\` text`,
   `ALTER TABLE \`webhook_deliveries\` ADD COLUMN \`project_id\` text`,
+
+  // 0011_cod_partial_prepayment
+  `ALTER TABLE \`merchant_orders\` ADD COLUMN \`prepaid_amount\` real DEFAULT 0 NOT NULL`,
+  `ALTER TABLE \`merchant_orders\` ADD COLUMN \`due_amount\` real DEFAULT 0 NOT NULL`,
 ];
 
 const POST_ALTER_INDEX_STATEMENTS: readonly string[] = [

@@ -47,6 +47,10 @@ export interface PaymentIntentView {
   baseAmount: number;
   uniqueAmount: number;
   paidAmount: number | null;
+  paymentPlan?: string | null;
+  totalOrderAmount?: number | null;
+  prepaidAmount?: number | null;
+  dueAmount?: number | null;
   provider: MfsProvider | null;
   trxId: string | null;
   senderNumber: string | null;
@@ -67,7 +71,7 @@ export interface PaymentIntentView {
   customer: { name?: string; email?: string; phone?: string } | null;
   display: PaymentDisplayMetadata;
   actions: PaymentActionDef[];
-  metadata: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
   lastCorrection?: StatusCorrectionEntry | null;
   statusCorrections?: StatusCorrectionEntry[];
   stateVersion: number;

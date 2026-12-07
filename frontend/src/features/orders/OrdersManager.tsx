@@ -78,6 +78,8 @@ function getPaymentStatusChip(status: MerchantOrder['paymentStatus']): { label: 
   switch (status) {
     case 'PAID':
       return { label: 'Paid', color: 'lime' };
+    case 'PARTIALLY_PAID':
+      return { label: 'Partially Paid', color: 'cyan' };
     case 'PENDING_VERIFICATION':
       return { label: 'Verifying', color: 'yellow' };
     case 'COD_COLLECTIBLE':
@@ -291,6 +293,28 @@ export function OrdersManager() {
                 const methodBadge = getPaymentMethodChip(order.paymentMethod);
                 const isCancelled = order.orderStatus === 'CANCELLED';
                 const isShipped = order.orderStatus === 'SHIPPED';
+                const prepaidAmt = Math.max(
+                  0,
+                  Number(
+                    order.prepaidAmount ??
+                      (order.paymentStatus === 'PARTIALLY_PAID' ? (order.paidAmount ?? 0) : 0),
+                  ),
+                );
+                const dueAmt = Math.max(
+                  0,
+                  Number(
+                    order.dueAmount ??
+                      (order.paymentStatus === 'PARTIALLY_PAID'
+                        ? Math.max(0, order.baseAmount - prepaidAmt)
+                        : 0),
+                  ),
+                );
+                const showPaymentSplit = order.paymentStatus === 'PARTIALLY_PAID' || dueAmt > 0;
+                const displayTotal = showPaymentSplit
+                  ? order.baseAmount > 0
+                    ? order.baseAmount
+                    : prepaidAmt + dueAmt
+                  : (order.paidAmount ?? order.uniqueAmount ?? order.baseAmount);
 
                 return (
                   <TableRow key={order.id} id={order.id}>
@@ -363,10 +387,15 @@ export function OrdersManager() {
 
                     {/* Amounts */}
                     <TableCell>
-                      <div className="font-mono tabular-nums tnum whitespace-nowrap">
+                      <div className="font-mono tabular-nums tnum whitespace-nowrap space-y-0.5">
                         <div className="text-body-medium text-text-primary">
-                          {formatBDT(order.paidAmount ?? order.uniqueAmount ?? order.baseAmount)}
+                          {formatBDT(displayTotal)}
                         </div>
+                        {showPaymentSplit && (
+                          <div className="text-caption-2-regular text-text-secondary">
+                            Paid {formatBDT(prepaidAmt)} · Due {formatBDT(dueAmt)}
+                          </div>
+                        )}
                       </div>
                     </TableCell>
 
@@ -424,9 +453,15 @@ export function OrdersManager() {
                             size="xs"
                             leadingIcon={RiMoneyDollarCircleLine}
                             isLoading={activeActionKey === `${order.externalOrderId}:MARK_PAID`}
-                            onClick={() => handleAction(order, 'MARK_PAID', 'Marked Paid')}
+                            onClick={() =>
+                              handleAction(
+                                order,
+                                'MARK_PAID',
+                                dueAmt > 0 ? 'Due Collected / Marked Paid' : 'Marked Paid',
+                              )
+                            }
                           >
-                            Mark Paid
+                            {dueAmt > 0 ? 'Collect Due / Mark Paid' : 'Mark Paid'}
                           </Button>
                         )}
 

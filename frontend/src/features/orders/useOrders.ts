@@ -14,6 +14,7 @@ export type OrderPaymentMethod = 'ORBIT_MFS' | 'COD' | 'CARD' | 'BANK_TRANSFER' 
 export type OrderPaymentStatus =
   | 'UNPAID'
   | 'PENDING_VERIFICATION'
+  | 'PARTIALLY_PAID'
   | 'PAID'
   | 'COD_COLLECTIBLE'
   | 'FAILED';
@@ -37,6 +38,8 @@ export interface MerchantOrder {
   baseAmount: number;
   uniqueAmount: number | null;
   paidAmount: number | null;
+  prepaidAmount?: number;
+  dueAmount?: number;
   trxId: string | null;
   matchType: string | null;
   storeCallbackUrl: string | null;
