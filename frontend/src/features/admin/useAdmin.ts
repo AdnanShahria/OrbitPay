@@ -947,6 +947,7 @@ export function useAdminProjectInspect(projectId: string | null) {
         [];
       return {
         project: raw.project as AdminProjectSummary,
+        subProjects: (raw.subProjects as MerchantSubProject[] | undefined) ?? [],
         wallets: (raw.wallets as AdminProjectInspectWallet[]) ?? [],
         recentSms,
         recentOrders:
