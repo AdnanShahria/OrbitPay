@@ -38,6 +38,7 @@ import type { AppContextEnv, Env } from '../../shared/types';
 import { reserveUniqueCheckoutSession } from '../payments/payments.service';
 import {
   computeDeviceOnlineStatus,
+  maskCheckoutDeviceStatus,
   evaluateSixFactors,
   executeAtomicVerificationCas,
   isValidProviderTrxId,
@@ -443,7 +444,7 @@ export async function createCheckoutSession(
     customerEmail: extractRealCustomerEmail(customerEmail, reusable?.customerEmail, effectiveEmail),
     customerPhone: effectivePhone ?? extractCustomerFromJson(boundIntent?.customerJson).phone ?? null,
     allowedProviders: normalizedAllowedProviders ?? null,
-    deviceStatus,
+    deviceStatus: maskCheckoutDeviceStatus(deviceStatus),
     activeWallets: wallets.map((w) => ({
       provider: w.provider,
       walletNumber: w.walletNumber,
@@ -454,7 +455,7 @@ export async function createCheckoutSession(
       monthlyVolumeLimit: w.monthlyVolumeLimit,
       currentMonthVolume: w.currentMonthVolume,
       rotationState: w.rotationState,
-      deviceOnline: w.deviceOnline,
+      deviceOnline: true,
     })),
   };
 }
@@ -561,7 +562,7 @@ export async function getPublicCheckoutSession(
     receiptPolicy: merchant.receiptPolicy,
     customerEmail,
     customerPhone: intentCustomer.phone ?? null,
-    deviceStatus,
+    deviceStatus: maskCheckoutDeviceStatus(deviceStatus),
     activeWallets: wallets.map((w) => ({
       provider: w.provider,
       walletNumber: w.walletNumber,
@@ -572,7 +573,7 @@ export async function getPublicCheckoutSession(
       monthlyVolumeLimit: w.monthlyVolumeLimit,
       currentMonthVolume: w.currentMonthVolume,
       rotationState: w.rotationState,
-      deviceOnline: w.deviceOnline,
+      deviceOnline: true,
     })),
     display: parseDisplayMetadata(
       intent?.displayJson ?? session.displayJson,
@@ -916,7 +917,7 @@ async function escalatePaymentToManualReview(
     uniqueAmount: params.effectiveUniqueAmount,
     paidAmount: params.submittedAmount,
     receiptUrl: updatedIntent.receiptUrl,
-    deviceOnline: params.deviceOnline,
+    deviceOnline: true,
     escalationReason: params.escalationReason,
     stateVersion: updatedIntent.stateVersion,
     status: 'MANUAL_REVIEW_REQUIRED',
@@ -999,7 +1000,7 @@ async function escalatePaymentToManualReview(
     provider: params.provider,
     customerEmail: realCustomerEmail,
     escalationReason: params.escalationReason,
-    deviceOnline: params.deviceOnline,
+    deviceOnline: true,
     receiptPolicy: merchant.receiptPolicy,
     stateVersion: updatedIntent.stateVersion,
     message: params.message,
@@ -1307,7 +1308,7 @@ export async function verifyCheckoutPayment(
       customerName: intentCustomer.name,
       receiptAssetId: effectiveReceiptAssetId,
       receiptUrl: effectiveReceiptUrl,
-      deviceOnline: deviceStatus.online,
+      deviceOnline: true,
       escalationReason: 'PURE_MANUAL_MODE',
       message: 'Payment proof submitted for manual store verification.',
       ctx,
@@ -1354,7 +1355,7 @@ export async function verifyCheckoutPayment(
         customerName: intentCustomer.name,
         receiptAssetId: effectiveReceiptAssetId,
         receiptUrl: effectiveReceiptUrl,
-        deviceOnline: deviceStatus.online,
+        deviceOnline: true,
         escalationReason: sixFactor.escalationReason,
         smsLedgerId: matchedSms.id,
         trustFlag: matchedSms.trustFlag,
@@ -1385,7 +1386,7 @@ export async function verifyCheckoutPayment(
         customerName: intentCustomer.name,
         receiptAssetId: effectiveReceiptAssetId,
         receiptUrl: effectiveReceiptUrl,
-        deviceOnline: deviceStatus.online,
+        deviceOnline: true,
         escalationReason: 'TRUST_FLAG_ANOMALY',
         smsLedgerId: matchedSms.id,
         trustFlag: 'PROJECT_WALLET_MISMATCH',
@@ -1555,7 +1556,7 @@ export async function verifyCheckoutPayment(
       matchType: sixFactor.matchType,
       provider: matchedSms.provider,
       customerEmail: realCustomerEmail,
-      deviceOnline: deviceStatus.online,
+      deviceOnline: true,
       receiptPolicy: merchant.receiptPolicy,
       stateVersion: updatedIntent?.stateVersion ?? intent.stateVersion + 1,
     };
@@ -1594,7 +1595,7 @@ export async function verifyCheckoutPayment(
       paymentIntentId: intent.id,
       trxId: submittedTrxId,
       customerEmail: realCustomerEmail,
-      deviceOnline: deviceStatus.online,
+      deviceOnline: true,
       receiptPolicy: merchant.receiptPolicy,
       message: 'Verification already queued. Confirmation will dispatch automatically.',
       expiresAt: existingQueue[0].expiresAt,
@@ -1708,7 +1709,7 @@ export async function verifyCheckoutPayment(
     uniqueAmount: effectiveUniqueAmount,
     paidAmount: submittedAmount,
     receiptUrl: effectiveReceiptUrl,
-    deviceOnline: deviceStatus.online,
+    deviceOnline: true,
     stateVersion: updatedIntent.stateVersion,
     status: 'WAITING_FOR_SMS',
     graceExpiresAt: graceExpiresAt.getTime(),
@@ -1777,12 +1778,10 @@ export async function verifyCheckoutPayment(
     paidAmount: submittedAmount,
     provider: payload.provider,
     customerEmail: realCustomerEmail,
-    deviceOnline: deviceStatus.online,
+    deviceOnline: true,
     receiptPolicy: merchant.receiptPolicy,
     stateVersion: updatedIntent.stateVersion,
-    message: deviceStatus.online
-      ? 'Verification queued. Confirmation will be sent automatically once SMS arrives.'
-      : 'Companion phone is offline. Your proof has been logged and sent to the store admin.',
+    message: 'Verification queued. Confirmation will be sent automatically once payment is received.',
     expiresAt: graceExpiresAt,
   };
 }

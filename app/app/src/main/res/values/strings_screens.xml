@@ -121,7 +121,7 @@
     <string name="diag_check_fg_service">Foreground sync service</string>
     <string name="diag_check_fg_running">Active in notification shade</string>
     <string name="diag_check_fg_stopped">Not currently running</string>
-    <string name="diag_check_fg_quiet_mode">Quiet mode active (no idle notification · 3.5h silent watchdog armed)</string>
+    <string name="diag_check_fg_quiet_mode">Quiet mode active (no idle notification · 20m silent watchdog armed)</string>
     <string name="diag_check_autostart">OEM Auto-start &amp; background power</string>
     <string name="diag_check_autostart_desc">Allow app to auto-restart after reboot on Xiaomi, OPPO, Realme, Vivo, Samsung &amp; Tecno</string>
     <string name="diag_action_autostart">Open</string>

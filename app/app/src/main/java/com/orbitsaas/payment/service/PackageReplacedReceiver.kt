@@ -28,6 +28,7 @@ class PackageReplacedReceiver : BroadcastReceiver() {
 
         OrbitApplication.ensurePeriodicSyncWorker(appContext)
         SilentWatchdogScheduler.scheduleNext(appContext)
+        SilentWatchdogScheduler.requestNotificationListenerRebind(appContext)
         SyncWorker.enqueueImmediateSync(appContext)
 
         if (prefs.isForegroundServiceEnabled && prefs.isConfigured()) {

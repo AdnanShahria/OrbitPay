@@ -19,6 +19,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -78,13 +79,14 @@
             </intent-filter>
         </receiver>
 
-        <!-- Sticky Persistent Foreground Service (Opt-in Always-On Mode) -->
+        <!-- Sticky Persistent Foreground Service (Always-On Background Mode) -->
         <service
             android:name=".service.StickyForegroundService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Silent 3.5h Background Watchdog Receiver (No Notification) -->
+        <!-- Silent 20m Background Watchdog Receiver (No Notification / No Pop-up) -->
         <receiver
             android:name=".service.SilentWatchdogReceiver"
             android:exported="false" />

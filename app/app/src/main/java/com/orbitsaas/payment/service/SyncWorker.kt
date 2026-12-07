@@ -117,7 +117,7 @@ class SyncWorker(
                 elapsedSinceHeartbeat >= CONNECTED_HEARTBEAT_INTERVAL_MS
 
             if (shouldSendHeartbeat) {
-                val hbRes = sendDeviceHeartbeat()
+                val hbRes = sendDeviceHeartbeat(applicationContext, preferencesManager, apiClient)
                 if (hbRes.isSuccess) {
                     preferencesManager.lastHeartbeatAt = System.currentTimeMillis()
                 } else if (hbRes.exceptionOrNull() is UnauthorizedException) {
@@ -132,6 +132,9 @@ class SyncWorker(
                     "Skipping redundant heartbeat: WebSocket connected, no pending SMS uploaded, elapsed=${elapsedSinceHeartbeat}ms"
                 )
             }
+
+            SilentWatchdogScheduler.scheduleNext(applicationContext)
+            SilentWatchdogScheduler.requestNotificationListenerRebind(applicationContext)
 
             runCatching {
                 AppUpdateManager.checkForUpdates(
@@ -149,62 +152,67 @@ class SyncWorker(
         }
     }
 
-    private suspend fun sendDeviceHeartbeat() = run {
-        val batteryStatus = applicationContext.registerReceiver(
-            null,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        )
-        val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else 100
-
-        val status = batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-
-        val fcmEnabled = FcmTokenRegistrar.isFirebaseAvailable(applicationContext) &&
-            preferencesManager.fcmToken.isNotBlank()
-        val smsPermission = ContextCompat.checkSelfPermission(
-            applicationContext,
-            Manifest.permission.RECEIVE_SMS
-        ) == PackageManager.PERMISSION_GRANTED
-        val listenerEnabled = NotificationManagerCompat
-            .getEnabledListenerPackages(applicationContext)
-            .contains(applicationContext.packageName)
-        val networkType = detectNetworkType()
-        val simSlots = runCatching {
-            SimSlotReader.toPreflightSimSlots(
-                SimSlotReader.readSimSlots(applicationContext, preferencesManager)
-            )
-        }.getOrNull()
-
-        apiClient.sendHeartbeat(
-            batteryLevel = batteryPct,
-            isCharging = isCharging,
-            fcmEnabled = fcmEnabled,
-            smsPermission = smsPermission,
-            listenerEnabled = listenerEnabled,
-            networkType = networkType,
-            simSlots = simSlots
-        )
-    }
-
-    private fun detectNetworkType(): String? {
-        val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return null
-        val activeNetwork = cm.activeNetwork ?: return null
-        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return null
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
-            else -> null
-        }
-    }
-
     companion object {
         private const val TAG = "SyncWorker"
-        private const val CONNECTED_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        private const val CONNECTED_HEARTBEAT_INTERVAL_MS = 15 * 60 * 1000L
         const val UNIQUE_WORK_NAME = "orbit_sync_worker"
+
+        suspend fun sendDeviceHeartbeat(
+            context: Context,
+            preferencesManager: PreferencesManager,
+            apiClient: OrbitApiClient
+        ): kotlin.Result<Unit> {
+            val appContext = context.applicationContext
+            val batteryStatus = appContext.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )
+            val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else 100
+
+            val status = batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+
+            val fcmEnabled = FcmTokenRegistrar.isFirebaseAvailable(appContext) &&
+                preferencesManager.fcmToken.isNotBlank()
+            val smsPermission = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECEIVE_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+            val listenerEnabled = NotificationManagerCompat
+                .getEnabledListenerPackages(appContext)
+                .contains(appContext.packageName)
+            val networkType = detectNetworkType(appContext)
+            val simSlots = runCatching {
+                SimSlotReader.toPreflightSimSlots(
+                    SimSlotReader.readSimSlots(appContext, preferencesManager)
+                )
+            }.getOrNull()
+
+            return apiClient.sendHeartbeat(
+                batteryLevel = batteryPct,
+                isCharging = isCharging,
+                fcmEnabled = fcmEnabled,
+                smsPermission = smsPermission,
+                listenerEnabled = listenerEnabled,
+                networkType = networkType,
+                simSlots = simSlots
+            )
+        }
+
+        private fun detectNetworkType(appContext: Context): String? {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            val activeNetwork = cm.activeNetwork ?: return null
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return null
+            return when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+                else -> null
+            }
+        }
 
         /**
          * Enqueues an immediate one-time sync with network constraint.

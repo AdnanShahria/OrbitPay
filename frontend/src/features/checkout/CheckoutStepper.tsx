@@ -82,7 +82,7 @@ export function CheckoutStepper({
   trxId,
   onChangeTrxId,
   receiptPolicy = 'OFFLINE_OPTIONAL',
-  deviceStatus,
+  deviceStatus: _deviceStatus,
   sessionToken,
   receiptUrl,
   receiptUploadCount = 0,
@@ -252,18 +252,6 @@ export function CheckoutStepper({
       {/* STEP 2: SEND & VERIFY (MOBILE NUMBER + TRX ID ONLY) */}
       {activeStep === 2 && (
         <div key="step-2" className="orbit-step-enter space-y-4">
-          {deviceStatus && deviceStatus.online === false && !isSessionLoading && (
-            <div
-              role="status"
-              className="p-3 rounded-xl bg-status-yellow-background/70 border border-border-button-default text-status-yellow-text text-caption-1-medium flex items-start gap-2"
-            >
-              <RiErrorWarningLine className="size-4 shrink-0 mt-0.5" aria-hidden />
-              <span>
-                Admin&apos;s Orbit Pay app is currently offline. You can still pay and submit your TrxID — your payment will stay safely queued until verified.
-              </span>
-            </div>
-          )}
-
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span

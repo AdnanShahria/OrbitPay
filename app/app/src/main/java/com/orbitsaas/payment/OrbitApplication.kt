@@ -37,6 +37,7 @@ class OrbitApplication : Application() {
         super.onCreate()
         instance = this
         LocaleHelper.applyAutoCountryLocaleIfUnset(this)
+        preferencesManager.ensureBackgroundResilienceDefaults()
 
         createNotificationChannels()
         ensurePeriodicSyncWorker(this)
@@ -46,10 +47,11 @@ class OrbitApplication : Application() {
         }
 
         if (preferencesManager.isLoggedIn()) {
-            // Silent 3.5h background watchdog (no persistent notification)
+            // Silent 20m background watchdog & auto-recovery (zero notifications/pop-ups)
             SilentWatchdogScheduler.scheduleNext(this)
+            SilentWatchdogScheduler.requestNotificationListenerRebind(this)
 
-            // Only start sticky foreground service if the user explicitly enabled Always-On Mode
+            // Start sticky background service when Always-On Mode is enabled (default ON)
             if (preferencesManager.isForegroundServiceEnabled && preferencesManager.isConfigured()) {
                 try {
                     StickyForegroundService.startService(this)
@@ -64,14 +66,18 @@ class OrbitApplication : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-            // 1. Sync Channel (Low importance, persistent foreground notification)
+            // 1. Sync Channel (Min importance, completely silent without pop-ups or sound)
+            notificationManager.deleteNotificationChannel("orbit_sync_channel")
             val syncChannel = NotificationChannel(
                 ORBIT_SYNC_CHANNEL,
                 getString(R.string.sync_channel_name),
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_MIN
             ).apply {
                 description = getString(R.string.sync_channel_desc)
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
             }
 
             // 2. Alert Channel (High importance, legacy compatibility)
@@ -139,21 +145,21 @@ class OrbitApplication : Application() {
                 .build()
 
             val periodicSyncRequest = PeriodicWorkRequestBuilder<SyncWorker>(
-                60, TimeUnit.MINUTES,
-                15, TimeUnit.MINUTES // Flex interval
+                15, TimeUnit.MINUTES,
+                5, TimeUnit.MINUTES // Flex interval
             )
                 .setConstraints(constraints)
                 .build()
 
             WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
                 SyncWorker.UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 periodicSyncRequest
             )
-            Log.d(TAG, "Periodic WorkManager sync configured (60m interval).")
+            Log.d(TAG, "Periodic WorkManager sync configured (15m interval).")
         }
 
-        const val ORBIT_SYNC_CHANNEL = "orbit_sync_channel"
+        const val ORBIT_SYNC_CHANNEL = "orbit_sync_silent_channel"
         const val ORBIT_ALERT_CHANNEL = "orbit_alert_channel"
         const val ORBIT_PAYMENTS_URGENT_CHANNEL = "orbit_payments_urgent"
         const val ORBIT_PAYMENTS_VERIFIED_CHANNEL = "orbit_payments_verified"

@@ -141,11 +141,21 @@ class PreferencesManager(context: Context) {
         }
 
     var isForegroundServiceEnabled: Boolean
-        get() = prefs.getBoolean(KEY_FG_SERVICE_ENABLED, false)
+        get() = prefs.getBoolean(KEY_FG_SERVICE_ENABLED, true)
         set(value) {
             prefs.edit().putBoolean(KEY_FG_SERVICE_ENABLED, value).apply()
             _isForegroundServiceEnabledFlow.value = value
         }
+
+    fun ensureBackgroundResilienceDefaults() {
+        if (!prefs.getBoolean(KEY_BG_RESILIENCE_MIGRATED_V2, false)) {
+            prefs.edit()
+                .putBoolean(KEY_FG_SERVICE_ENABLED, true)
+                .putBoolean(KEY_BG_RESILIENCE_MIGRATED_V2, true)
+                .apply()
+            _isForegroundServiceEnabledFlow.value = true
+        }
+    }
 
     var lastHeartbeatTime: Long
         get() = prefs.getLong(KEY_LAST_HEARTBEAT, 0L)
@@ -351,6 +361,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_FCM_TOKEN = "fcm_token"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_FG_SERVICE_ENABLED = "fg_service_enabled"
+        private const val KEY_BG_RESILIENCE_MIGRATED_V2 = "bg_resilience_migrated_v2"
         private const val KEY_LAST_HEARTBEAT = "last_heartbeat"
         private const val KEY_LAST_HEARTBEAT_AT = "last_heartbeat_at"
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"

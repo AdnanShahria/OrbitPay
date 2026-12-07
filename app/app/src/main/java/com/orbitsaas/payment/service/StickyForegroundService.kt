@@ -16,9 +16,11 @@ import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.local.OrbitDatabase
 import com.orbitsaas.payment.data.local.PreferencesManager
+import com.orbitsaas.payment.data.remote.IngestSmsItem
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.UnauthorizedException
+import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.ui.MainActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +49,12 @@ class StickyForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
     private var wsObserverJob: Job? = null
+    private var maintenanceJob: Job? = null
     private val syncMutex = Mutex()
     private val stoppingUnauthorized = AtomicBoolean(false)
+    private val explicitStop = AtomicBoolean(false)
+    @Volatile
+    private var lastNotifiedConnected: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -66,6 +72,9 @@ class StickyForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SERVICE) {
+            explicitStop.set(true)
+            maintenanceJob?.cancel()
+            maintenanceJob = null
             pollingJob?.cancel()
             pollingJob = null
             wsObserverJob?.cancel()
@@ -76,6 +85,7 @@ class StickyForegroundService : Service() {
             return START_NOT_STICKY
         }
 
+        explicitStop.set(false)
         stoppingUnauthorized.set(false)
         val notification = createForegroundNotification()
 
@@ -89,18 +99,38 @@ class StickyForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        if (intent?.action == ACTION_RECONNECT_WS) {
-            pushWebSocketClient.reconnectNow()
-        } else {
-            pushWebSocketClient.connectIfReady()
+        when (intent?.action) {
+            ACTION_RECONNECT_WS -> pushWebSocketClient.reconnectNow()
+            ACTION_SILENT_REFRESH -> {
+                serviceScope.launch {
+                    runSilentMaintenanceCycle(forceWsReconnect = true)
+                }
+            }
+            else -> pushWebSocketClient.connectIfReady()
         }
 
         observeWebSocketState()
+        startSilentMaintenanceLoop()
         Log.i(TAG, "StickyForegroundService started in foreground.")
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!explicitStop.get() &&
+            preferencesManager.isLoggedIn() &&
+            preferencesManager.isForegroundServiceEnabled &&
+            preferencesManager.isConfigured()
+        ) {
+            Log.d(TAG, "Task removed from Recents; scheduling silent background restart.")
+            SilentWatchdogScheduler.scheduleQuickRestart(applicationContext, 2_000L)
+            SyncWorker.enqueueImmediateSync(applicationContext)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        maintenanceJob?.cancel()
+        maintenanceJob = null
         pollingJob?.cancel()
         pollingJob = null
         wsObserverJob?.cancel()
@@ -108,6 +138,14 @@ class StickyForegroundService : Service() {
         pushWebSocketClient.disconnect()
         serviceScope.cancel()
         releaseWakeLock()
+        if (!explicitStop.get() &&
+            !stoppingUnauthorized.get() &&
+            preferencesManager.isLoggedIn() &&
+            preferencesManager.isForegroundServiceEnabled &&
+            preferencesManager.isConfigured()
+        ) {
+            SilentWatchdogScheduler.scheduleQuickRestart(applicationContext, 5_000L)
+        }
         super.onDestroy()
         Log.i(TAG, "StickyForegroundService destroyed.")
     }
@@ -117,12 +155,14 @@ class StickyForegroundService : Service() {
     private fun observeWebSocketState() {
         if (wsObserverJob?.isActive == true) return
         wsObserverJob = serviceScope.launch {
-            var hasObservedFirstState = false
             PushWebSocketClient.connectionState.collect { state ->
-                if (hasObservedFirstState) {
+                val isConnected = state == WsPushState.CONNECTED
+                // Only update the ongoing notification on settled state changes (not transient CONNECTING)
+                if (state != WsPushState.CONNECTING && lastNotifiedConnected != null && lastNotifiedConnected != isConnected) {
                     updateForegroundNotification()
-                } else {
-                    hasObservedFirstState = true
+                }
+                if (state != WsPushState.CONNECTING) {
+                    lastNotifiedConnected = isConnected
                 }
 
                 when (state) {
@@ -137,6 +177,75 @@ class StickyForegroundService : Service() {
                     }
                 }
             }
+        }
+    }
+
+    private fun startSilentMaintenanceLoop() {
+        if (maintenanceJob?.isActive == true) return
+        maintenanceJob = serviceScope.launch {
+            while (isActive) {
+                delay(MAINTENANCE_INTERVAL_MS)
+                runSilentMaintenanceCycle(forceWsReconnect = true)
+            }
+        }
+    }
+
+    private suspend fun runSilentMaintenanceCycle(forceWsReconnect: Boolean) {
+        if (!preferencesManager.isLoggedIn() || stoppingUnauthorized.get()) return
+        try {
+            refreshWakeLock()
+            SilentWatchdogScheduler.scheduleNext(applicationContext)
+            SilentWatchdogScheduler.requestNotificationListenerRebind(applicationContext)
+
+            InboxScanner.scan(applicationContext)
+            uploadPendingSms()
+            performIncrementalSync()
+
+            val hbRes = SyncWorker.sendDeviceHeartbeat(applicationContext, preferencesManager, apiClient)
+            if (hbRes.isSuccess) {
+                preferencesManager.lastHeartbeatAt = System.currentTimeMillis()
+            } else if (hbRes.exceptionOrNull() is UnauthorizedException) {
+                handleUnauthorizedAndStop()
+                return
+            }
+
+            if (forceWsReconnect || PushWebSocketClient.connectionState.value != WsPushState.CONNECTED) {
+                pushWebSocketClient.reconnectNow()
+            } else {
+                pushWebSocketClient.connectIfReady()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Silent maintenance cycle warning: ${e.message}")
+        }
+    }
+
+    private suspend fun uploadPendingSms() {
+        if (!preferencesManager.isConfigured()) return
+        val db = OrbitDatabase.getDatabase(applicationContext)
+        val pending = db.smsDao().getPendingUploads()
+        if (pending.isEmpty()) return
+
+        val ingestItems = pending.map { entity ->
+            IngestSmsItem(
+                provider = entity.provider,
+                trxId = entity.trxId,
+                amount = entity.amount,
+                senderNumber = entity.senderNumber,
+                rawSms = entity.rawSms,
+                receivedAt = entity.receivedAt,
+                smsSender = entity.smsSender.ifBlank { null },
+                source = entity.source,
+                simSlotIndex = entity.simSlotIndex,
+                receiverNumber = entity.receiverNumber
+            )
+        }
+        val result = apiClient.ingestBatch(ingestItems)
+        if (result.isSuccess) {
+            db.smsDao().markUploaded(pending.map { it.id })
+        } else if (result.exceptionOrNull() is UnauthorizedException) {
+            handleUnauthorizedAndStop()
         }
     }
 
@@ -222,7 +331,10 @@ class StickyForegroundService : Service() {
 
     private fun handleUnauthorizedAndStop() {
         if (!stoppingUnauthorized.compareAndSet(false, true)) return
+        explicitStop.set(true)
         Log.w(TAG, "Received 401 Unauthorized; clearing auth session and stopping.")
+        maintenanceJob?.cancel()
+        maintenanceJob = null
         pollingJob?.cancel()
         pollingJob = null
         wsObserverJob?.cancel()
@@ -287,6 +399,19 @@ class StickyForegroundService : Service() {
         }
     }
 
+    private fun refreshWakeLock() {
+        try {
+            val existing = wakeLock
+            if (existing == null) {
+                acquireWakeLock()
+            } else {
+                existing.acquire(10 * 60 * 1000L)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to refresh WakeLock: ${e.message}")
+        }
+    }
+
     private fun releaseWakeLock() {
         try {
             wakeLock?.let {
@@ -335,8 +460,10 @@ class StickyForegroundService : Service() {
             .setContentText(statusText)
             .setSmallIcon(R.drawable.ic_stat_orbit)
             .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
     }
@@ -347,14 +474,27 @@ class StickyForegroundService : Service() {
         private const val INITIAL_FALLBACK_GRACE_MS = 20_000L
         private const val POLL_INTERVAL_NO_FCM_MS = 120_000L
         private const val POLL_INTERVAL_WITH_FCM_MS = 300_000L
+        private const val MAINTENANCE_INTERVAL_MS = 20L * 60L * 1000L
 
         const val ACTION_START_SERVICE = "com.orbitsaas.payment.action.START_SERVICE"
         const val ACTION_STOP_SERVICE = "com.orbitsaas.payment.action.STOP_SERVICE"
         const val ACTION_RECONNECT_WS = "com.orbitsaas.payment.action.RECONNECT_WS"
+        const val ACTION_SILENT_REFRESH = "com.orbitsaas.payment.action.SILENT_REFRESH"
 
         fun startService(context: Context) {
             val intent = Intent(context, StickyForegroundService::class.java).apply {
                 action = ACTION_START_SERVICE
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun silentRefreshService(context: Context) {
+            val intent = Intent(context, StickyForegroundService::class.java).apply {
+                action = ACTION_SILENT_REFRESH
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

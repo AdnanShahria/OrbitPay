@@ -22,6 +22,7 @@ import { getPlatformSettings } from '../admin/platform-settings.service';
 import { createPaymentIntent } from '../payments/payments.service';
 import {
   computeDeviceOnlineStatus,
+  maskCheckoutDeviceStatus,
   parseActionsList,
   parseDisplayMetadata,
 } from '../payments/verification.engine';
@@ -460,7 +461,7 @@ export async function getPublicPaymentLink(
     hasActiveWallets: filteredWallets.length > 0,
     effectiveVerificationMode: link.verificationMode ?? effective.verificationMode,
     receiptPolicy: merchant.receiptPolicy,
-    deviceStatus,
+    deviceStatus: maskCheckoutDeviceStatus(deviceStatus),
     platformConfig,
     activeWallets: filteredWallets.map((w) => ({
       provider: w.provider,
