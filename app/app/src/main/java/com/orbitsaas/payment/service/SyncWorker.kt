@@ -199,7 +199,7 @@ class SyncWorker(
                 listenerEnabled = listenerEnabled,
                 networkType = networkType,
                 simSlots = simSlots
-            )
+            ).map { }
         }
 
         private fun detectNetworkType(appContext: Context): String? {
