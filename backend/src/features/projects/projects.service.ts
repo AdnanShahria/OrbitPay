@@ -456,8 +456,19 @@ export async function listMerchantProjects(
   return rows.map((r) => toSafeProjectView(r, walletMap.get(r.id) ?? []));
 }
 
+function buildProjectIdOrSlugCondition(merchantId: string, projectIdOrSlug: string) {
+  const normalized = projectIdOrSlug.trim();
+  return and(
+    or(
+      eq(merchantProjects.id, normalized),
+      sql`lower(${merchantProjects.slug}) = ${normalized.toLowerCase()}`
+    ),
+    eq(merchantProjects.merchantId, merchantId)
+  );
+}
+
 /**
- * Returns a single sub-project view scoped to `merchantId`.
+ * Returns a single sub-project view scoped to `merchantId` (by ID or slug).
  */
 export async function getMerchantProjectById(
   db: AppDb,
@@ -467,15 +478,15 @@ export async function getMerchantProjectById(
   const rows = await db
     .select()
     .from(merchantProjects)
-    .where(and(eq(merchantProjects.id, projectId), eq(merchantProjects.merchantId, merchantId)))
+    .where(buildProjectIdOrSlugCondition(merchantId, projectId))
     .limit(1);
 
   if (!rows[0]) {
     throw new NotFoundError(`Project '${projectId}' not found`);
   }
 
-  const walletMap = await getAssignedWalletIdsMap(db, [projectId]);
-  return toSafeProjectView(rows[0], walletMap.get(projectId) ?? []);
+  const walletMap = await getAssignedWalletIdsMap(db, [rows[0].id]);
+  return toSafeProjectView(rows[0], walletMap.get(rows[0].id) ?? []);
 }
 
 /**
@@ -578,13 +589,14 @@ export async function updateMerchantProject(
   const existingRows = await db
     .select()
     .from(merchantProjects)
-    .where(and(eq(merchantProjects.id, projectId), eq(merchantProjects.merchantId, merchantId)))
+    .where(buildProjectIdOrSlugCondition(merchantId, projectId))
     .limit(1);
 
   const existing = existingRows[0];
   if (!existing) {
     throw new NotFoundError(`Project '${projectId}' not found`);
   }
+  const resolvedProjectId = existing.id;
 
   if (input.allowedCallbackOrigins) {
     for (const origin of input.allowedCallbackOrigins) {
@@ -606,7 +618,7 @@ export async function updateMerchantProject(
 
   if (input.name !== undefined) updateData.name = input.name;
   if (adminInput.slug !== undefined) {
-    updateData.slug = await ensureUniqueProjectSlug(db, merchantId, adminInput.slug, projectId);
+    updateData.slug = await ensureUniqueProjectSlug(db, merchantId, adminInput.slug, resolvedProjectId);
   }
   if (input.description !== undefined) updateData.description = input.description;
   if (input.accountMode !== undefined) updateData.accountMode = input.accountMode;
@@ -639,7 +651,7 @@ export async function updateMerchantProject(
           and(
             eq(merchantProjects.merchantId, merchantId),
             eq(merchantProjects.isDefault, true),
-            ne(merchantProjects.id, projectId)
+            ne(merchantProjects.id, resolvedProjectId)
           )
         );
     }
@@ -649,15 +661,15 @@ export async function updateMerchantProject(
   await db
     .update(merchantProjects)
     .set(updateData)
-    .where(and(eq(merchantProjects.id, projectId), eq(merchantProjects.merchantId, merchantId)));
+    .where(and(eq(merchantProjects.id, resolvedProjectId), eq(merchantProjects.merchantId, merchantId)));
 
   if (input.walletIds !== undefined) {
     const validWalletIds = await validateMerchantWalletIds(db, merchantId, input.walletIds);
-    await db.delete(merchantProjectWallets).where(eq(merchantProjectWallets.projectId, projectId));
+    await db.delete(merchantProjectWallets).where(eq(merchantProjectWallets.projectId, resolvedProjectId));
     if (validWalletIds.length > 0) {
       await db.insert(merchantProjectWallets).values(
         validWalletIds.map((walletId) => ({
-          projectId,
+          projectId: resolvedProjectId,
           walletId,
           createdAt: now,
         }))
@@ -665,7 +677,7 @@ export async function updateMerchantProject(
     }
   }
 
-  return getMerchantProjectById(db, merchantId, projectId);
+  return getMerchantProjectById(db, merchantId, resolvedProjectId);
 }
 
 /**

@@ -212,7 +212,9 @@ async function attachOptionalProjectContext(
 
   const project = rows[0];
   if (!project) {
-    throw new ForbiddenError('Requested project not found or inactive for this merchant');
+    throw new ForbiddenError(
+      `Requested project '${normalized}' was not found or is inactive for merchant '${merchantId}'`
+    );
   }
   c.set('project', project);
   c.set('projectId', project.id);

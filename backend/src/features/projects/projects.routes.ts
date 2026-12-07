@@ -36,6 +36,19 @@ router.get('/', authMerchantOrDeviceMiddleware, async (c) => {
   return c.json({ success: true, data: projects });
 });
 
+function matchesScopedProject(
+  scopedProjectId: string | undefined,
+  scopedSlug: string | undefined,
+  requestedIdOrSlug: string
+): boolean {
+  const normalized = requestedIdOrSlug.trim();
+  if (!scopedProjectId) return false;
+  return (
+    scopedProjectId === normalized ||
+    (Boolean(scopedSlug) && scopedSlug!.toLowerCase() === normalized.toLowerCase())
+  );
+}
+
 /**
  * GET /api/v1/projects/:id
  * Retrieves a single sub-project under the authenticated merchant.
@@ -45,7 +58,10 @@ router.get('/:id', authMerchantOrDeviceMiddleware, async (c) => {
   const merchantId = c.get('merchantId')!;
   const id = c.req.param('id');
 
-  if (c.get('projectAuthScoped') && c.get('projectId') !== id) {
+  if (
+    c.get('projectAuthScoped') &&
+    !matchesScopedProject(c.get('projectId'), c.get('project')?.slug, id)
+  ) {
     throw new ForbiddenError('Project credentials cannot inspect another project');
   }
 
@@ -55,16 +71,19 @@ router.get('/:id', authMerchantOrDeviceMiddleware, async (c) => {
 
 /**
  * PATCH /api/v1/projects/:id
- * Allows the Merchant Owner (setup-unlocked for JWT) to configure a provisioned project's
- * website integration, webhook URL, verification mode, or Common/Specific SIM wallet bindings.
+ * Allows the Merchant Owner (setup-unlocked for JWT) or the sub-project's own scoped credentials
+ * to configure a provisioned project's website integration, webhook URL, verification mode, or SIM bindings.
  */
-router.patch('/:id', authMerchantMiddleware, requireOwnerRoleMiddleware, requireMerchantWideScopeMiddleware, async (c) => {
+router.patch('/:id', authMerchantMiddleware, requireOwnerRoleMiddleware, async (c) => {
   await assertSetupUnlockedForJwt(c);
   const db = c.get('db');
   const merchantId = c.get('merchantId')!;
   const id = c.req.param('id');
 
-  if (c.get('projectAuthScoped') && c.get('projectId') !== id) {
+  if (
+    c.get('projectAuthScoped') &&
+    !matchesScopedProject(c.get('projectId'), c.get('project')?.slug, id)
+  ) {
     throw new ForbiddenError('Project credentials cannot modify another project');
   }
 

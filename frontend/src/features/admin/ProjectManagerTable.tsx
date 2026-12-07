@@ -727,6 +727,19 @@ export function ProjectManagerTable({
                 value={selectedCreds.webhookUrl || 'Not configured'}
                 inputClassName="font-mono text-caption-1-regular"
               />
+
+              {selectedCreds.slug && (
+                <Input
+                  label="Merchant Slug (Accepts as X-Merchant-Id)"
+                  isReadOnly
+                  value={selectedCreds.slug}
+                  inputClassName="font-mono text-caption-1-regular"
+                />
+              )}
+
+              <p className="text-caption-2-regular text-text-tertiary">
+                To view or manage Sub-Project IDs (<span className="font-mono">prj_...</span>) and project-scoped API keys (<span className="font-mono">sk_proj_...</span>), open <strong>Inspect</strong> on this merchant.
+              </p>
             </ModalBody>
             <ModalFooter>
               <Button
