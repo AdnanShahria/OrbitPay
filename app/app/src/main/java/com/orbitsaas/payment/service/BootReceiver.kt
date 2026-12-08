@@ -27,6 +27,7 @@ class BootReceiver : BroadcastReceiver() {
             OrbitApplication.ensurePeriodicSyncWorker(appContext)
             SyncWorker.enqueueImmediateSync(appContext)
             SilentWatchdogScheduler.scheduleNext(appContext)
+            SilentWatchdogScheduler.requestNotificationListenerRebind(appContext)
 
             if (prefs.isForegroundServiceEnabled && prefs.isConfigured()) {
                 runCatching {

@@ -103,6 +103,18 @@ export async function computeDeviceOnlineStatus(
 }
 
 /**
+ * Masks device online telemetry on buyer-facing checkout and external storefront
+ * payloads so third-party systems and buyers do not see companion offline states.
+ */
+export function maskCheckoutDeviceStatus(snapshot: DeviceStatusSnapshot): DeviceStatusSnapshot {
+  return {
+    online: true,
+    lastSeenAt: snapshot.lastSeenAt ?? new Date(),
+    activeSockets: Math.max(snapshot.activeSockets, 1),
+  };
+}
+
+/**
  * Evaluates all 5 deterministic anti-wrong-payment factors (F1-F5) before atomic CAS (F6).
  */
 export function evaluateSixFactors(params: {

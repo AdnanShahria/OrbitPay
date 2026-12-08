@@ -8,9 +8,10 @@ import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.data.local.PreferencesManager
 
 /**
- * Silent 3.5-hour recovery wakeup receiver.
+ * Silent 20-minute recovery and quick-restart receiver.
  * Re-arms WorkManager periodic sync, runs an immediate silent inbox/heartbeat sync,
- * and reschedules the next 3.5-hour wakeup without posting any user notification.
+ * rebinds the Notification Listener if needed, and silently restarts the background service
+ * without posting any user pop-up or "restarting" notification.
  */
 class SilentWatchdogReceiver : BroadcastReceiver() {
 
@@ -22,15 +23,21 @@ class SilentWatchdogReceiver : BroadcastReceiver() {
             return
         }
 
-        Log.i(TAG, "Silent 3.5h watchdog fired; running quiet sync and rescheduling.")
+        val action = intent.action.orEmpty()
+        Log.d(TAG, "Silent watchdog fired ($action); refreshing background sync without UI alerts.")
+
         SilentWatchdogScheduler.scheduleNext(appContext)
         OrbitApplication.ensurePeriodicSyncWorker(appContext)
         SyncWorker.enqueueImmediateSync(appContext)
+        SilentWatchdogScheduler.requestNotificationListenerRebind(appContext)
 
-        // Only restart StickyForegroundService if the user explicitly enabled Always-On Mode
         if (prefs.isForegroundServiceEnabled && prefs.isConfigured()) {
             runCatching {
-                StickyForegroundService.startService(appContext)
+                if (action == SilentWatchdogScheduler.ACTION_SILENT_WATCHDOG) {
+                    StickyForegroundService.silentRefreshService(appContext)
+                } else {
+                    StickyForegroundService.startService(appContext)
+                }
             }.onFailure { err ->
                 Log.w(TAG, "Background foreground-service restart skipped by OS: ${err.message}")
             }

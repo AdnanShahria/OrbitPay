@@ -72,7 +72,7 @@ data class DashboardUiState(
     val userEmail: String = "",
     val isLoggingIn: Boolean = false,
     val loginError: String? = null,
-    val isForegroundEnabled: Boolean = false,
+    val isForegroundEnabled: Boolean = true,
     val isOnboardingCompleted: Boolean = false,
     val feedbackMessage: String? = null,
     val preflightState: DevicePreflightData? = null,

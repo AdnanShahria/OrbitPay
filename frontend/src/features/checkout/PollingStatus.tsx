@@ -210,7 +210,7 @@ export function PollingStatus({
   senderNumber,
   merchantId,
   wsToken = null,
-  deviceOnline = true,
+  deviceOnline: _deviceOnline = true,
   storeName,
   initialVerified = false,
   initialStatus = 'PENDING_VERIFICATION',
@@ -710,18 +710,12 @@ export function PollingStatus({
           </span>
         </div>
         <h3 className="text-title-3-semibold text-text-primary">
-          {isManualReview
-            ? 'Payment submitted'
-            : deviceOnline === false
-              ? 'Waiting for verification (App Offline)'
-              : 'Verifying payment...'}
+          {isManualReview ? 'Payment submitted' : 'Verifying payment...'}
         </h3>
         <p className="text-body-regular text-text-secondary">
           {isManualReview
             ? formatEscalationLabel(escalationReason)
-            : deviceOnline === false
-              ? `Your ${meta.name} payment is safely recorded while the admin's Orbit Pay app is offline. Keep this page open — it will update automatically as soon as the app reconnects or an admin verifies it.`
-              : `Checking your ${meta.name} Transaction ID. This updates automatically.`}
+            : `Checking your ${meta.name} Transaction ID. This updates automatically.`}
         </p>
       </div>
 

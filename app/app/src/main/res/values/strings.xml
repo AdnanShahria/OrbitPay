@@ -164,8 +164,8 @@
     <string name="settings_extra_senders_placeholder">BKASH:bKashAlert,NAGAD:16167</string>
     <string name="settings_extra_senders_helper">Leave as default unless instructed by support. Personal 01XXXXXXXXX numbers always remain blocked.</string>
     <string name="settings_resilience_title">Background Protection &amp; Help</string>
-    <string name="settings_foreground_title">Always-On Status Notification</string>
-    <string name="settings_foreground_desc">Optional 24/7 ongoing notification. Keep OFF for quiet mode — SMS, Push Listener, FCM alerts &amp; 3.5h silent watchdog stay active without any idle notification.</string>
+    <string name="settings_foreground_title">Always-On Background Sync</string>
+    <string name="settings_foreground_desc">Keeps live background sync active 24/7 with a silent minimized service and 20-minute auto-restart (no pop-ups). Turn OFF to rely only on the 20m silent watchdog &amp; WorkManager.</string>
     <string name="settings_setup_guide_title">Permissions &amp; Setup Guide</string>
     <string name="settings_setup_guide_desc">View Play Protect fixes, permission reasons &amp; how ORBIT works</string>
     <string name="settings_save_button">Save Settings</string>
