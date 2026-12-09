@@ -108,6 +108,61 @@ function isResolvable(status: PaymentIntentStatus): boolean {
   return status === 'MANUAL_REVIEW_REQUIRED' || status === 'WAITING_FOR_SMS' || status === 'OPEN';
 }
 
+interface IntentPartialBreakdown {
+  badgeLabel: 'Advance' | 'Partial';
+  totalOrderAmount: number;
+  advanceAmount: number;
+  advanceLabel: 'Advance Paid' | 'Advance Expected';
+  dueAmount: number;
+}
+
+function getIntentPartialBreakdown(intent: PaymentIntentView): IntentPartialBreakdown | null {
+  const meta = intent.metadata ?? {};
+  const rawPlan =
+    intent.paymentPlan ??
+    (typeof meta.paymentPlan === 'string' ? meta.paymentPlan : null);
+  const normalizedPlan = rawPlan ? rawPlan.trim().toLowerCase() : null;
+
+  const rawDue =
+    intent.dueAmount ??
+    (typeof meta.dueOnDelivery === 'number'
+      ? meta.dueOnDelivery
+      : typeof meta.dueAmount === 'number'
+        ? meta.dueAmount
+        : 0);
+  const dueAmount = Number.isFinite(Number(rawDue)) && Number(rawDue) > 0 ? Number(rawDue) : 0;
+
+  const isPartial =
+    normalizedPlan === 'cod_advance' ||
+    normalizedPlan === 'partial' ||
+    dueAmount > 0;
+
+  if (!isPartial) {
+    return null;
+  }
+
+  const isVerified = intent.status === 'VERIFIED';
+  const advanceAmount = isVerified
+    ? Number(intent.prepaidAmount ?? intent.paidAmount ?? intent.uniqueAmount ?? intent.baseAmount)
+    : Number(intent.paidAmount ?? intent.uniqueAmount ?? intent.baseAmount);
+
+  const rawTotal =
+    intent.totalOrderAmount ??
+    (typeof meta.totalOrderAmount === 'number' ? meta.totalOrderAmount : 0);
+  const totalOrderAmount =
+    Number.isFinite(Number(rawTotal)) && Number(rawTotal) > 0
+      ? Number(rawTotal)
+      : advanceAmount + dueAmount;
+
+  return {
+    badgeLabel: normalizedPlan === 'cod_advance' ? 'Advance' : 'Partial',
+    totalOrderAmount,
+    advanceAmount,
+    advanceLabel: isVerified ? 'Advance Paid' : 'Advance Expected',
+    dueAmount,
+  };
+}
+
 export function PaymentIntentsManager() {
   const { data: subProjects = [] } = useMerchantProjects();
   const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
@@ -403,12 +458,13 @@ export function PaymentIntentsManager() {
                 const verticalBadge = getVerticalChip(intent.vertical);
                 const providerMeta = intent.provider ? MFS_METADATA[intent.provider] : null;
                 const canResolve = isResolvable(intent.status);
+                const partialInfo = getIntentPartialBreakdown(intent);
 
                 return (
                   <TableRow key={intent.id} id={intent.id}>
                     <TableCell>
                       <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             title={intent.externalRefId}
                             className="font-mono text-body-medium text-text-primary truncate max-w-[160px]"
@@ -418,6 +474,11 @@ export function PaymentIntentsManager() {
                           <Chip variant="caption" color={verticalBadge.color} className="shrink-0">
                             {verticalBadge.label}
                           </Chip>
+                          {partialInfo && (
+                            <Chip variant="caption" color="cyan" className="shrink-0">
+                              {partialInfo.badgeLabel}
+                            </Chip>
+                          )}
                           {intent.projectName && (
                             <Chip variant="caption" color="purple" className="shrink-0">
                               {intent.projectName}
@@ -494,10 +555,17 @@ export function PaymentIntentsManager() {
                         <div className="text-body-medium text-text-primary">
                           {formatBDT(intent.paidAmount ?? intent.uniqueAmount)}
                         </div>
-                        {intent.uniqueAmount !== intent.baseAmount && (
-                          <div className="text-caption-2-regular text-text-tertiary">
-                            Base {formatBDT(intent.baseAmount)}
+                        {partialInfo ? (
+                          <div className="text-caption-2-regular text-text-secondary">
+                            Total {formatBDT(partialInfo.totalOrderAmount)} · Due{' '}
+                            {formatBDT(partialInfo.dueAmount)}
                           </div>
+                        ) : (
+                          intent.uniqueAmount !== intent.baseAmount && (
+                            <div className="text-caption-2-regular text-text-tertiary">
+                              Base {formatBDT(intent.baseAmount)}
+                            </div>
+                          )
                         )}
                       </div>
                     </TableCell>
@@ -622,7 +690,9 @@ export function PaymentIntentsManager() {
         onOpenChange={(open) => !open && setInspectingIntent(null)}
         size="lg"
       >
-        {inspectingIntent && (
+        {inspectingIntent && (() => {
+          const inspectingPartialInfo = getIntentPartialBreakdown(inspectingIntent);
+          return (
           <>
             <ModalHeader
               title={inspectingIntent.display?.title || inspectingIntent.externalRefId}
@@ -632,14 +702,27 @@ export function PaymentIntentsManager() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-2xl bg-background-secondary-default border border-separator-border">
                 <div>
                   <span className="text-caption-2-medium text-text-tertiary block">Status</span>
-                  <Chip variant="caption" color={getStatusChip(inspectingIntent.status).color} className="mt-1">
-                    {getStatusChip(inspectingIntent.status).label}
-                  </Chip>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <Chip variant="caption" color={getStatusChip(inspectingIntent.status).color}>
+                      {getStatusChip(inspectingIntent.status).label}
+                    </Chip>
+                    {inspectingPartialInfo && (
+                      <Chip variant="caption" color="cyan">
+                        {inspectingPartialInfo.badgeLabel}
+                      </Chip>
+                    )}
+                  </div>
                 </div>
                 <div>
-                  <span className="text-caption-2-medium text-text-tertiary block">Amount</span>
-                  <span className="font-mono text-body-medium text-text-primary tabular-nums">
-                    {formatBDT(inspectingIntent.paidAmount ?? inspectingIntent.uniqueAmount)}
+                  <span className="text-caption-2-medium text-text-tertiary block">
+                    {inspectingPartialInfo ? inspectingPartialInfo.advanceLabel : 'Amount'}
+                  </span>
+                  <span className="font-mono text-body-medium text-text-primary tabular-nums tnum">
+                    {formatBDT(
+                      inspectingPartialInfo
+                        ? inspectingPartialInfo.advanceAmount
+                        : (inspectingIntent.paidAmount ?? inspectingIntent.uniqueAmount),
+                    )}
                   </span>
                 </div>
                 <div>
@@ -655,6 +738,35 @@ export function PaymentIntentsManager() {
                   </span>
                 </div>
               </div>
+
+              {inspectingPartialInfo && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-2xl bg-background-secondary-default border border-separator-border">
+                  <div>
+                    <span className="text-caption-2-medium text-text-tertiary block">
+                      Order Total
+                    </span>
+                    <span className="font-mono text-body-medium text-text-primary tabular-nums tnum">
+                      {formatBDT(inspectingPartialInfo.totalOrderAmount)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-caption-2-medium text-text-tertiary block">
+                      {inspectingPartialInfo.advanceLabel}
+                    </span>
+                    <span className="font-mono text-body-medium text-status-cyan-text tabular-nums tnum">
+                      {formatBDT(inspectingPartialInfo.advanceAmount)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-caption-2-medium text-text-tertiary block">
+                      Due on Delivery
+                    </span>
+                    <span className="font-mono text-body-medium text-status-orange-text tabular-nums tnum">
+                      {formatBDT(inspectingPartialInfo.dueAmount)}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {(() => {
                 const seenLabels = new Set<string>();
@@ -799,7 +911,8 @@ export function PaymentIntentsManager() {
               )}
             </ModalFooter>
           </>
-        )}
+          );
+        })()}
       </Modal>
 
       {/* Approve Mistakenly Rejected Payment Dialog */}

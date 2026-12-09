@@ -390,6 +390,198 @@ export async function executeAtomicVerificationCas(
 /**
  * Upserts a verified MFS payment into merchant_orders and closes active checkout_sessions.
  */
+export interface PartialPaymentSummary {
+  paymentPlan: string | null;
+  totalOrderAmount: number | null;
+  dueOnDelivery: number | null;
+  walletAmountUsed: number;
+  isPartial: boolean;
+}
+
+export interface VerifiedOrderSyncResult {
+  paymentStatus: 'PAID' | 'PARTIALLY_PAID';
+  prepaidAmount: number;
+  dueAmount: number;
+  totalOrderAmount: number | null;
+  paymentPlan: string | null;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function toFiniteNonNegative(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
+
+/**
+ * Extracts partial prepayment / COD advance metadata from an intent or order metadata JSON string.
+ */
+export function extractPartialPaymentSummary(
+  metadataJson: string | null | undefined,
+  intentBaseAmount?: number
+): PartialPaymentSummary {
+  if (!metadataJson) {
+    return {
+      paymentPlan: null,
+      totalOrderAmount: null,
+      dueOnDelivery: null,
+      walletAmountUsed: 0,
+      isPartial: false,
+    };
+  }
+
+  let obj: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(metadataJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        paymentPlan: null,
+        totalOrderAmount: null,
+        dueOnDelivery: null,
+        walletAmountUsed: 0,
+        isPartial: false,
+      };
+    }
+    obj = parsed as Record<string, unknown>;
+  } catch {
+    return {
+      paymentPlan: null,
+      totalOrderAmount: null,
+      dueOnDelivery: null,
+      walletAmountUsed: 0,
+      isPartial: false,
+    };
+  }
+
+  const paymentPlan =
+    typeof obj.paymentPlan === 'string' && obj.paymentPlan.trim()
+      ? obj.paymentPlan.trim().toLowerCase()
+      : null;
+  const rawTotal = toFiniteNonNegative(obj.totalOrderAmount);
+  const rawDue = toFiniteNonNegative(obj.dueOnDelivery ?? obj.dueAmount);
+  const walletAmountUsed = roundMoney(toFiniteNonNegative(obj.walletAmountUsed) ?? 0);
+
+  const isPlanPartial = paymentPlan === 'cod_advance' || paymentPlan === 'partial';
+  const hasPositiveDue = rawDue !== null && rawDue > 0.01;
+  const hasLargerTotal =
+    rawTotal !== null &&
+    intentBaseAmount !== undefined &&
+    rawTotal > intentBaseAmount + walletAmountUsed + 0.01;
+
+  const isPartial = isPlanPartial || hasPositiveDue || hasLargerTotal;
+
+  let totalOrderAmount: number | null =
+    rawTotal !== null && rawTotal > 0 ? roundMoney(rawTotal) : null;
+  if (totalOrderAmount === null && isPartial && rawDue !== null && intentBaseAmount !== undefined) {
+    totalOrderAmount = roundMoney(intentBaseAmount + walletAmountUsed + rawDue);
+  }
+
+  let dueOnDelivery: number | null = rawDue !== null ? roundMoney(rawDue) : null;
+  if (
+    dueOnDelivery === null &&
+    isPartial &&
+    totalOrderAmount !== null &&
+    intentBaseAmount !== undefined
+  ) {
+    dueOnDelivery = Math.max(0, roundMoney(totalOrderAmount - walletAmountUsed - intentBaseAmount));
+  }
+
+  return {
+    paymentPlan,
+    totalOrderAmount,
+    dueOnDelivery,
+    walletAmountUsed,
+    isPartial,
+  };
+}
+
+/**
+ * Computes authoritative prepaidAmount, dueAmount, and order paymentStatus for a verified payment.
+ */
+export function computeVerifiedOrderAmounts(params: {
+  baseAmount: number;
+  paidAmount: number;
+  trxId?: string;
+  metadataJson?: string | null;
+  existingOrder?: {
+    baseAmount: number;
+    paymentStatus: string;
+    prepaidAmount: number;
+    dueAmount: number;
+    trxId: string | null;
+    metadataJson: string | null;
+  } | null;
+}): VerifiedOrderSyncResult {
+  const effectivePaid = roundMoney(params.paidAmount);
+  const effectiveBase = roundMoney(params.baseAmount);
+  const summary = extractPartialPaymentSummary(
+    params.metadataJson ?? params.existingOrder?.metadataJson,
+    effectiveBase
+  );
+
+  if (summary.isPartial) {
+    let total = summary.totalOrderAmount;
+    if (total === null && summary.dueOnDelivery !== null) {
+      total = roundMoney(summary.walletAmountUsed + effectiveBase + summary.dueOnDelivery);
+    }
+    if (
+      total === null &&
+      params.existingOrder &&
+      params.existingOrder.baseAmount > effectivePaid + 0.01
+    ) {
+      total = roundMoney(params.existingOrder.baseAmount);
+    }
+
+    if (total !== null && total > 0) {
+      const prepaidAmount = Math.min(total, roundMoney(summary.walletAmountUsed + effectivePaid));
+      const dueAmount = Math.max(0, roundMoney(total - prepaidAmount));
+      return {
+        paymentStatus: dueAmount > 0.01 ? 'PARTIALLY_PAID' : 'PAID',
+        prepaidAmount,
+        dueAmount,
+        totalOrderAmount: total,
+        paymentPlan: summary.paymentPlan,
+      };
+    }
+  }
+
+  if (
+    params.existingOrder &&
+    params.existingOrder.paymentStatus === 'PARTIALLY_PAID' &&
+    params.existingOrder.baseAmount > effectivePaid + 0.01
+  ) {
+    const total = roundMoney(params.existingOrder.baseAmount);
+    const alreadyApplied =
+      Boolean(params.trxId) && params.existingOrder.trxId === params.trxId;
+    const prepaidAmount = alreadyApplied
+      ? roundMoney(params.existingOrder.prepaidAmount || effectivePaid)
+      : Math.min(
+          total,
+          roundMoney((params.existingOrder.prepaidAmount || 0) + effectivePaid)
+        );
+    const dueAmount = Math.max(0, roundMoney(total - prepaidAmount));
+    return {
+      paymentStatus: dueAmount > 0.01 ? 'PARTIALLY_PAID' : 'PAID',
+      prepaidAmount,
+      dueAmount,
+      totalOrderAmount: total,
+      paymentPlan: summary.paymentPlan ?? 'partial',
+    };
+  }
+
+  return {
+    paymentStatus: 'PAID',
+    prepaidAmount: roundMoney(summary.walletAmountUsed + effectivePaid),
+    dueAmount: 0,
+    totalOrderAmount: summary.totalOrderAmount,
+    paymentPlan: summary.paymentPlan,
+  };
+}
+
 export async function syncVerifiedOrderAndSession(
   db: AppDb,
   params: {
@@ -404,8 +596,9 @@ export async function syncVerifiedOrderAndSession(
     matchType: MatchType;
     customerEmail?: string | null;
     customerPhone?: string | null;
+    metadataJson?: string | null;
   }
-): Promise<void> {
+): Promise<VerifiedOrderSyncResult> {
   const now = new Date();
 
   await db
@@ -430,14 +623,39 @@ export async function syncVerifiedOrderAndSession(
     )
     .limit(1);
 
+  let effectiveMetadataJson = params.metadataJson;
+  if (effectiveMetadataJson === undefined && params.paymentIntentId) {
+    const intentRows = await db
+      .select({ metadataJson: paymentIntents.metadataJson })
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, params.merchantId),
+          eq(paymentIntents.id, params.paymentIntentId)
+        )
+      )
+      .limit(1);
+    effectiveMetadataJson = intentRows[0]?.metadataJson ?? null;
+  }
+
+  const amounts = computeVerifiedOrderAmounts({
+    baseAmount: params.baseAmount,
+    paidAmount: params.paidAmount,
+    trxId: params.trxId,
+    metadataJson: effectiveMetadataJson,
+    existingOrder: existingOrder[0] ?? null,
+  });
+
   if (existingOrder[0]) {
     await db
       .update(merchantOrders)
       .set({
         ...(params.paymentIntentId ? { paymentIntentId: params.paymentIntentId } : {}),
         ...(params.projectId && !existingOrder[0].projectId ? { projectId: params.projectId } : {}),
-        paymentStatus: 'PAID',
+        paymentStatus: amounts.paymentStatus,
         paidAmount: params.paidAmount,
+        prepaidAmount: amounts.prepaidAmount,
+        dueAmount: amounts.dueAmount,
         uniqueAmount: params.uniqueAmount,
         trxId: params.trxId,
         matchType: params.matchType,
@@ -453,18 +671,23 @@ export async function syncVerifiedOrderAndSession(
       externalOrderId: params.externalOrderId,
       customerEmail: params.customerEmail || null,
       customerPhone: params.customerPhone || null,
-      paymentMethod: 'ORBIT_MFS',
-      paymentStatus: 'PAID',
+      paymentMethod: amounts.paymentPlan === 'cod_advance' ? 'COD' : 'ORBIT_MFS',
+      paymentStatus: amounts.paymentStatus,
       orderStatus: 'CONFIRMED',
-      baseAmount: params.baseAmount,
+      baseAmount: amounts.totalOrderAmount ?? params.baseAmount,
       uniqueAmount: params.uniqueAmount,
       paidAmount: params.paidAmount,
+      prepaidAmount: amounts.prepaidAmount,
+      dueAmount: amounts.dueAmount,
       trxId: params.trxId,
       matchType: params.matchType,
+      metadataJson: effectiveMetadataJson ?? null,
       createdAt: now,
       updatedAt: now,
     });
   }
+
+  return amounts;
 }
 
 export function parseDisplayMetadata(

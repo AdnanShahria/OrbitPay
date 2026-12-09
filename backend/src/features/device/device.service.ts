@@ -524,7 +524,7 @@ export async function ingestDeviceSmsBatch(
         .set({ status: 'MATCHED', resolvedAt: verifiedTime })
         .where(eq(verificationQueue.id, pendingQueueRecord.id));
 
-      await syncVerifiedOrderAndSession(db, {
+      const syncResult = await syncVerifiedOrderAndSession(db, {
         merchantId: merchant.id,
         projectId: targetProjectId,
         externalOrderId: pendingQueueRecord.externalOrderId,
@@ -536,6 +536,7 @@ export async function ingestDeviceSmsBatch(
         matchType: sixFactor.matchType,
         customerEmail: pendingQueueRecord.customerEmail,
         customerPhone: normalizedSender || pendingQueueRecord.submittedSender,
+        metadataJson: updatedIntent?.metadataJson ?? intent?.metadataJson,
       });
 
       await incrementWalletVolume(
@@ -581,6 +582,13 @@ export async function ingestDeviceSmsBatch(
         baseAmount: effectiveBaseAmount,
         uniqueAmount: effectiveUniqueAmount,
         paidAmount: msg.amount,
+        prepaidAmount: syncResult.prepaidAmount,
+        dueAmount: syncResult.dueAmount,
+        orderPaymentStatus: syncResult.paymentStatus,
+        ...(syncResult.totalOrderAmount !== null
+          ? { totalOrderAmount: syncResult.totalOrderAmount }
+          : {}),
+        ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
         matchType: sixFactor.matchType,
         senderNumber: normalizedSender,
         resolutionSource,
@@ -589,6 +597,8 @@ export async function ingestDeviceSmsBatch(
         callbackUrl: intent?.callbackUrl,
         verifiedAt: verifiedTime.getTime(),
       };
+
+      const partialSuffix = syncResult.dueAmount > 0.01 ? ` • Due ৳${syncResult.dueAmount}` : '';
 
       safeWaitUntil(
         ctx,
@@ -614,16 +624,22 @@ export async function ingestDeviceSmsBatch(
             category: display.category || intent?.vertical,
             referenceLabel: display.referenceLabel,
             title: isLateAuto ? 'Late SMS Auto-Verified' : 'Auto-Reconciliation Match',
-            subtitle: display.subtitle || `TrxID ${normalizedTrxId}`,
+            subtitle: `${display.subtitle || `TrxID ${normalizedTrxId}`}${partialSuffix}`,
             amountFormatted: `৳${msg.amount}`,
             provider: msg.provider,
             paymentStatus: 'VERIFIED',
             adminDeepLink: display.adminDeepLink,
             actions,
+            extraData: {
+              prepaidAmount: String(syncResult.prepaidAmount),
+              dueAmount: String(syncResult.dueAmount),
+              orderPaymentStatus: syncResult.paymentStatus,
+              ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
+            },
           }),
           sendTelegramOfficeAlert(
             merchant,
-            `✅ Reconciled [${display.appName || dispatchCtx.effective.appName}]\nRef: ${pendingQueueRecord.externalOrderId}\nAmount: ৳${msg.amount} (${msg.provider})\nTrxID: ${normalizedTrxId}`,
+            `✅ Reconciled [${display.appName || dispatchCtx.effective.appName}]\nRef: ${pendingQueueRecord.externalOrderId}\nAmount: ৳${msg.amount}${syncResult.dueAmount > 0.01 ? ` (Prepaid ৳${syncResult.prepaidAmount} • Due ৳${syncResult.dueAmount})` : ''} (${msg.provider})\nTrxID: ${normalizedTrxId}`,
             dispatchCtx.project
           ),
           ...(resolvedCustomer.email && env

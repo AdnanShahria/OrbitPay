@@ -249,7 +249,7 @@ export async function manualMatchTransaction(
       )
     );
 
-  await syncVerifiedOrderAndSession(db, {
+  const syncResult = await syncVerifiedOrderAndSession(db, {
     merchantId: merchant.id,
     projectId: intent?.projectId ?? null,
     externalOrderId: payload.externalOrderId,
@@ -261,6 +261,7 @@ export async function manualMatchTransaction(
     matchType: 'MANUAL_VERIFIED',
     customerEmail: payload.customerEmail,
     customerPhone: row.senderNumber,
+    metadataJson: intent?.metadataJson,
   });
 
   await incrementWalletVolume(
@@ -296,6 +297,13 @@ export async function manualMatchTransaction(
     trxId: row.trxId,
     amount: row.amount,
     paidAmount: row.amount,
+    prepaidAmount: syncResult.prepaidAmount,
+    dueAmount: syncResult.dueAmount,
+    orderPaymentStatus: syncResult.paymentStatus,
+    ...(syncResult.totalOrderAmount !== null
+      ? { totalOrderAmount: syncResult.totalOrderAmount }
+      : {}),
+    ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
     matchType: 'MANUAL_VERIFIED',
     senderNumber: row.senderNumber,
     status: 'MANUAL_VERIFIED',

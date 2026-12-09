@@ -53,6 +53,8 @@ import type {
 } from './payments.schema';
 import {
   computeDeviceOnlineStatus,
+  computeVerifiedOrderAmounts,
+  extractPartialPaymentSummary,
   maskCheckoutDeviceStatus,
   parseActionsList,
   parseDisplayMetadata,
@@ -210,6 +212,25 @@ export function formatPaymentIntentView(
     : [];
   const lastCorrection =
     statusCorrections.length > 0 ? statusCorrections[statusCorrections.length - 1] : null;
+  const partialSummary = extractPartialPaymentSummary(intent.metadataJson, intent.baseAmount);
+  const verifiedAmounts =
+    intent.status === 'VERIFIED'
+      ? computeVerifiedOrderAmounts({
+          baseAmount: intent.baseAmount,
+          paidAmount: intent.paidAmount ?? intent.uniqueAmount,
+          metadataJson: intent.metadataJson,
+        })
+      : null;
+  const summaryPrepaidAmount = verifiedAmounts
+    ? verifiedAmounts.prepaidAmount
+    : partialSummary.isPartial
+      ? partialSummary.walletAmountUsed
+      : null;
+  const summaryDueAmount = verifiedAmounts
+    ? verifiedAmounts.dueAmount
+    : partialSummary.isPartial
+      ? partialSummary.dueOnDelivery
+      : null;
 
   return {
     id: intent.id,
@@ -223,6 +244,10 @@ export function formatPaymentIntentView(
     baseAmount: intent.baseAmount,
     uniqueAmount: intent.uniqueAmount,
     paidAmount: intent.paidAmount,
+    paymentPlan: partialSummary.paymentPlan,
+    totalOrderAmount: verifiedAmounts?.totalOrderAmount ?? partialSummary.totalOrderAmount,
+    prepaidAmount: summaryPrepaidAmount,
+    dueAmount: summaryDueAmount,
     provider: intent.provider,
     trxId: intent.trxId,
     senderNumber: intent.senderNumber,
@@ -395,6 +420,17 @@ export async function createPaymentIntent(
       merchant.webhookSecret
     );
 
+    const existingSummary = extractPartialPaymentSummary(
+      existingIntent.metadataJson,
+      existingIntent.baseAmount
+    );
+    let existingMetadata: Record<string, unknown> | null = null;
+    try {
+      existingMetadata = existingIntent.metadataJson ? JSON.parse(existingIntent.metadataJson) : null;
+    } catch {
+      existingMetadata = null;
+    }
+
     return {
       created: false,
       paymentIntentId: existingIntent.id,
@@ -411,6 +447,10 @@ export async function createPaymentIntent(
       offsetCents:
         session?.offsetCents ??
         Math.round((existingIntent.uniqueAmount - existingIntent.baseAmount) * 100),
+      paymentPlan: existingSummary.paymentPlan,
+      totalOrderAmount: existingSummary.totalOrderAmount,
+      dueAmount: existingSummary.dueOnDelivery,
+      metadata: existingMetadata,
       activeWallets: wallets.map((w) => ({
         provider: w.provider,
         walletNumber: w.walletNumber,
@@ -520,6 +560,8 @@ export async function createPaymentIntent(
     merchant.webhookSecret
   );
 
+  const createdSummary = extractPartialPaymentSummary(metadataJson, baseAmount);
+
   return {
     created: true,
     paymentIntentId,
@@ -534,6 +576,10 @@ export async function createPaymentIntent(
     baseAmount,
     uniqueAmount: reserved.uniqueAmount,
     offsetCents: reserved.offsetCents,
+    paymentPlan: createdSummary.paymentPlan,
+    totalOrderAmount: createdSummary.totalOrderAmount,
+    dueAmount: createdSummary.dueOnDelivery,
+    metadata: mergedMetadata ?? null,
     activeWallets: wallets.map((w) => ({
       provider: w.provider,
       walletNumber: w.walletNumber,
@@ -936,7 +982,7 @@ export async function resolvePaymentIntent(
         )
       );
 
-    await syncVerifiedOrderAndSession(db, {
+    const syncResult = await syncVerifiedOrderAndSession(db, {
       merchantId: merchant.id,
       projectId: updatedIntent.projectId,
       externalOrderId: intent.externalRefId,
@@ -947,6 +993,7 @@ export async function resolvePaymentIntent(
       trxId: normalizedTrxId || `MAN_${intent.id.slice(-8).toUpperCase()}`,
       matchType: updatedIntent.matchType ?? 'MANUAL_VERIFIED',
       customerPhone: intent.senderNumber,
+      metadataJson: updatedIntent.metadataJson,
     });
 
     if (intent.provider) {
@@ -990,6 +1037,13 @@ export async function resolvePaymentIntent(
             baseAmount: updatedIntent.baseAmount,
             uniqueAmount: updatedIntent.uniqueAmount,
             paidAmount: updatedIntent.paidAmount,
+            prepaidAmount: syncResult.prepaidAmount,
+            dueAmount: syncResult.dueAmount,
+            orderPaymentStatus: syncResult.paymentStatus,
+            ...(syncResult.totalOrderAmount !== null
+              ? { totalOrderAmount: syncResult.totalOrderAmount }
+              : {}),
+            ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
             matchType: updatedIntent.matchType,
             resolutionSource,
             isCorrection,
@@ -1019,6 +1073,9 @@ export async function resolvePaymentIntent(
         orderId: updatedIntent.externalRefId,
         trxId: updatedIntent.trxId,
         amount: updatedIntent.paidAmount,
+        prepaidAmount: syncResult.prepaidAmount,
+        dueAmount: syncResult.dueAmount,
+        orderPaymentStatus: syncResult.paymentStatus,
         matchType: updatedIntent.matchType,
         provider: updatedIntent.provider,
         resolutionSource,
@@ -1034,6 +1091,9 @@ export async function resolvePaymentIntent(
       customerJson: updatedIntent.customerJson,
     });
 
+    const partialSubtitleSuffix =
+      syncResult.dueAmount > 0.01 ? ` • Due ৳${syncResult.dueAmount}` : '';
+
     safeWaitUntil(
       authContext?.ctx,
       Promise.allSettled([
@@ -1046,16 +1106,26 @@ export async function resolvePaymentIntent(
           category: display.category || updatedIntent.vertical,
           referenceLabel: display.referenceLabel,
           title: `Payment Verified (${resolutionSource})`,
-          subtitle: display.subtitle,
+          subtitle: display.subtitle
+            ? `${display.subtitle}${partialSubtitleSuffix}`
+            : syncResult.dueAmount > 0.01
+              ? `Partially Paid • Due ৳${syncResult.dueAmount} on delivery`
+              : undefined,
           amountFormatted: `৳${updatedIntent.paidAmount ?? updatedIntent.uniqueAmount}`,
           provider: updatedIntent.provider ?? undefined,
           paymentStatus: 'VERIFIED',
           adminDeepLink: display.adminDeepLink,
           actions,
+          extraData: {
+            prepaidAmount: String(syncResult.prepaidAmount),
+            dueAmount: String(syncResult.dueAmount),
+            orderPaymentStatus: syncResult.paymentStatus,
+            ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
+          },
         }),
         sendTelegramOfficeAlert(
           merchant,
-          `${isCorrection ? '🔁 [ADMIN CORRECTION] ' : '✅ '}Payment Verified [${display.appName || dispatchCtx.effective.appName}]\nRef: ${updatedIntent.externalRefId}\nAmount: ৳${updatedIntent.paidAmount ?? updatedIntent.uniqueAmount}\nTrxID: ${updatedIntent.trxId || 'Manual'}\nSource: ${resolutionSource}${isCorrection ? `\nReason: ${correctionReason}` : ''}`,
+          `${isCorrection ? '🔁 [ADMIN CORRECTION] ' : '✅ '}Payment Verified [${display.appName || dispatchCtx.effective.appName}]\nRef: ${updatedIntent.externalRefId}\nAmount: ৳${updatedIntent.paidAmount ?? updatedIntent.uniqueAmount}${syncResult.dueAmount > 0.01 ? ` (Prepaid ৳${syncResult.prepaidAmount} • Due ৳${syncResult.dueAmount})` : ''}\nTrxID: ${updatedIntent.trxId || 'Manual'}\nSource: ${resolutionSource}${isCorrection ? `\nReason: ${correctionReason}` : ''}`,
           dispatchCtx.project
         ),
         ...(resolvedCustomer.email && env

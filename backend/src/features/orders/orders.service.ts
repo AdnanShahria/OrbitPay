@@ -10,7 +10,7 @@ import {
   type OrderPaymentStatus,
 } from '../../db/schema';
 import { generateSecureToken } from '../../shared/crypto';
-import { ForbiddenError, NotFoundError } from '../../shared/errors';
+import { ForbiddenError, NotFoundError, ConflictError, ValidationError } from '../../shared/errors';
 import { validateSafeWebhookUrl } from '../../shared/ssrf';
 import type { Env } from '../../shared/types';
 import { dispatchWebhook, sendPushToMerchantDevices } from '../webhooks/webhook.dispatcher';
@@ -28,6 +28,45 @@ const ACTION_CONFIG: Record<
   MARK_PAID: { event: 'order.paid', paymentStatus: 'PAID' },
   CANCEL: { event: 'order.cancelled', orderStatus: 'CANCELLED' },
 };
+
+function roundMoney(value: number): number {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function resolveOrderNotifyAmounts(params: {
+  baseAmount: number;
+  paymentStatus: OrderPaymentStatus;
+  inputPaymentStatus?: OrderPaymentStatus;
+  inputPaidAmount?: number;
+  inputPrepaidAmount?: number;
+  inputDueAmount?: number;
+  existing?: MerchantOrderRecord;
+}): { prepaidAmount: number; dueAmount: number } {
+  const baseAmount = roundMoney(params.baseAmount);
+  const { paymentStatus, inputPaymentStatus, existing } = params;
+
+  const prepaidAmount =
+    params.inputPrepaidAmount !== undefined
+      ? roundMoney(params.inputPrepaidAmount)
+      : inputPaymentStatus === 'PAID'
+        ? roundMoney(Math.max(baseAmount, params.inputPaidAmount ?? existing?.paidAmount ?? 0))
+        : inputPaymentStatus === 'PARTIALLY_PAID' && params.inputPaidAmount !== undefined
+          ? roundMoney(params.inputPaidAmount)
+          : roundMoney(existing?.prepaidAmount ?? 0);
+
+  let dueAmount: number;
+  if (params.inputDueAmount !== undefined) {
+    dueAmount = roundMoney(params.inputDueAmount);
+  } else if (paymentStatus === 'PAID') {
+    dueAmount = 0;
+  } else if (paymentStatus === 'PARTIALLY_PAID' || paymentStatus === 'COD_COLLECTIBLE') {
+    dueAmount = Math.max(0, roundMoney(baseAmount - prepaidAmount));
+  } else {
+    dueAmount = roundMoney(existing?.dueAmount ?? 0);
+  }
+
+  return { prepaidAmount, dueAmount };
+}
 
 /**
  * Upserts a storefront order notification into merchant_orders, broadcasts SSE,
@@ -88,6 +127,17 @@ export async function notifyOrder(
       );
     }
 
+    const nextPaymentStatus: OrderPaymentStatus = input.paymentStatus ?? existing.paymentStatus;
+    const { prepaidAmount, dueAmount } = resolveOrderNotifyAmounts({
+      baseAmount: input.baseAmount,
+      paymentStatus: nextPaymentStatus,
+      inputPaymentStatus: input.paymentStatus,
+      inputPaidAmount: input.paidAmount,
+      inputPrepaidAmount: input.prepaidAmount,
+      inputDueAmount: input.dueAmount,
+      existing,
+    });
+
     await db
       .update(merchantOrders)
       .set({
@@ -97,11 +147,13 @@ export async function notifyOrder(
         shippingAddress: input.shippingAddress ?? existing.shippingAddress,
         itemsSummary: input.itemsSummary ?? existing.itemsSummary,
         paymentMethod: input.paymentMethod,
-        paymentStatus: input.paymentStatus ?? existing.paymentStatus,
+        paymentStatus: nextPaymentStatus,
         orderStatus: input.orderStatus ?? existing.orderStatus,
-        baseAmount: input.baseAmount,
+        baseAmount: roundMoney(input.baseAmount),
         uniqueAmount: input.uniqueAmount ?? existing.uniqueAmount,
         paidAmount: input.paidAmount ?? existing.paidAmount,
+        prepaidAmount,
+        dueAmount,
         trxId: normalizedTrxId ?? existing.trxId,
         storeCallbackUrl: callbackUrl ?? existing.storeCallbackUrl,
         metadataJson: metadataJson ?? existing.metadataJson,
@@ -118,6 +170,15 @@ export async function notifyOrder(
   } else {
     created = true;
     const orderId = `ord_${generateSecureToken(12)}`;
+    const initialPaymentStatus: OrderPaymentStatus = input.paymentStatus ?? defaultPaymentStatus;
+    const { prepaidAmount, dueAmount } = resolveOrderNotifyAmounts({
+      baseAmount: input.baseAmount,
+      paymentStatus: initialPaymentStatus,
+      inputPaymentStatus: input.paymentStatus,
+      inputPaidAmount: input.paidAmount,
+      inputPrepaidAmount: input.prepaidAmount,
+      inputDueAmount: input.dueAmount,
+    });
 
     await db.insert(merchantOrders).values({
       id: orderId,
@@ -130,11 +191,13 @@ export async function notifyOrder(
       shippingAddress: input.shippingAddress || null,
       itemsSummary: input.itemsSummary || null,
       paymentMethod: input.paymentMethod,
-      paymentStatus: input.paymentStatus ?? defaultPaymentStatus,
+      paymentStatus: initialPaymentStatus,
       orderStatus: input.orderStatus ?? defaultOrderStatus,
-      baseAmount: input.baseAmount,
+      baseAmount: roundMoney(input.baseAmount),
       uniqueAmount: input.uniqueAmount ?? null,
       paidAmount: input.paidAmount ?? null,
+      prepaidAmount,
+      dueAmount,
       trxId: normalizedTrxId,
       storeCallbackUrl: callbackUrl,
       metadataJson,
@@ -156,9 +219,20 @@ export async function notifyOrder(
     {
       merchantId: merchant.id,
       order,
+      paymentStatus: order.paymentStatus,
+      prepaidAmount: order.prepaidAmount,
+      dueAmount: order.dueAmount,
     },
     merchant.id
   );
+
+  const customerLabel = order.customerName || order.customerPhone || 'Storefront Customer';
+  const amountText =
+    order.dueAmount > 0.01
+      ? order.prepaidAmount > 0.01
+        ? `৳${order.baseAmount} (Paid ৳${order.prepaidAmount} • Due ৳${order.dueAmount})`
+        : `৳${order.baseAmount} (Due ৳${order.dueAmount})`
+      : `৳${order.baseAmount}`;
 
   sendPushToMerchantDevices(
     db,
@@ -167,13 +241,16 @@ export async function notifyOrder(
     created
       ? `New ${order.paymentMethod} Order #${order.externalOrderId}`
       : `Order #${order.externalOrderId} Updated`,
-    `৳${order.baseAmount} • ${order.customerName || order.customerPhone || 'Storefront Customer'}`,
+    `${amountText} • ${customerLabel}`,
     {
       event: 'order.created',
       externalOrderId: order.externalOrderId,
       paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
       orderStatus: order.orderStatus,
       baseAmount: String(order.baseAmount),
+      prepaidAmount: String(order.prepaidAmount ?? 0),
+      dueAmount: String(order.dueAmount ?? 0),
     }
   ).catch((err) => {
     console.warn('[Order FCM Push Error]:', err);
@@ -335,6 +412,13 @@ export async function performOrderAction(
   const config = ACTION_CONFIG[input.action];
   const now = new Date();
 
+  if (existing.orderStatus === 'CANCELLED' && input.action !== 'CANCEL') {
+    throw new ValidationError(`Cannot perform '${input.action}' on a cancelled order`);
+  }
+  if (input.action === 'MARK_PAID' && existing.paymentStatus === 'PAID') {
+    throw new ConflictError(`Order '${externalOrderId}' is already marked as PAID`);
+  }
+
   const updateFields: Partial<typeof merchantOrders.$inferInsert> = {
     updatedAt: now,
   };
@@ -344,14 +428,46 @@ export async function performOrderAction(
   }
   if (config.paymentStatus) {
     updateFields.paymentStatus = config.paymentStatus;
-    updateFields.paidAmount =
-      existing.paidAmount ?? existing.uniqueAmount ?? existing.baseAmount;
+    if (input.action === 'MARK_PAID') {
+      const settledAmount = roundMoney(
+        Math.max(
+          existing.baseAmount,
+          (existing.prepaidAmount || 0) + (existing.dueAmount || 0)
+        )
+      );
+      updateFields.prepaidAmount = settledAmount;
+      updateFields.dueAmount = 0;
+      updateFields.paidAmount =
+        existing.dueAmount > 0
+          ? settledAmount
+          : (existing.paidAmount ?? existing.uniqueAmount ?? settledAmount);
+    } else {
+      updateFields.paidAmount =
+        existing.paidAmount ?? existing.uniqueAmount ?? existing.baseAmount;
+    }
   }
 
-  await db
+  const whereConditions = [eq(merchantOrders.id, existing.id)];
+  if (input.action === 'MARK_PAID') {
+    whereConditions.push(
+      sql`COALESCE(${merchantOrders.paymentStatus}, 'UNPAID') != 'PAID'`,
+      sql`COALESCE(${merchantOrders.orderStatus}, 'NEW') != 'CANCELLED'`
+    );
+  } else if (input.action === 'CANCEL') {
+    whereConditions.push(sql`COALESCE(${merchantOrders.orderStatus}, 'NEW') != 'CANCELLED'`);
+  } else {
+    whereConditions.push(sql`COALESCE(${merchantOrders.orderStatus}, 'NEW') != 'CANCELLED'`);
+  }
+
+  const updatedRows = await db
     .update(merchantOrders)
     .set(updateFields)
-    .where(eq(merchantOrders.id, existing.id));
+    .where(and(...whereConditions))
+    .returning({ id: merchantOrders.id });
+
+  if (!updatedRows || updatedRows.length === 0) {
+    throw new ConflictError(`Order '${externalOrderId}' state changed concurrently`);
+  }
 
   const updatedRes = await db
     .select()
@@ -379,6 +495,8 @@ export async function performOrderAction(
     baseAmount: updated.baseAmount,
     uniqueAmount: updated.uniqueAmount,
     paidAmount: updated.paidAmount,
+    prepaidAmount: updated.prepaidAmount,
+    dueAmount: updated.dueAmount,
     trxId: updated.trxId,
     note: input.note,
     storeCallbackUrl: updated.storeCallbackUrl,

@@ -45,7 +45,14 @@ export type DeviceType = (typeof DEVICE_TYPES)[number];
 export const ORDER_PAYMENT_METHODS = ['ORBIT_MFS', 'COD', 'CARD', 'BANK_TRANSFER', 'OTHER'] as const;
 export type OrderPaymentMethod = (typeof ORDER_PAYMENT_METHODS)[number];
 
-export const ORDER_PAYMENT_STATUSES = ['UNPAID', 'PENDING_VERIFICATION', 'PAID', 'COD_COLLECTIBLE', 'FAILED'] as const;
+export const ORDER_PAYMENT_STATUSES = [
+  'UNPAID',
+  'PENDING_VERIFICATION',
+  'PARTIALLY_PAID',
+  'PAID',
+  'COD_COLLECTIBLE',
+  'FAILED',
+] as const;
 export type OrderPaymentStatus = (typeof ORDER_PAYMENT_STATUSES)[number];
 
 export const ORDER_STATUSES = [
@@ -412,7 +419,7 @@ export const merchantOrders = sqliteTable('merchant_orders', {
     enum: ['ORBIT_MFS', 'COD', 'CARD', 'BANK_TRANSFER', 'OTHER'],
   }).default('ORBIT_MFS').notNull(),
   paymentStatus: text('payment_status', {
-    enum: ['UNPAID', 'PENDING_VERIFICATION', 'PAID', 'COD_COLLECTIBLE', 'FAILED'],
+    enum: ORDER_PAYMENT_STATUSES,
   }).default('UNPAID').notNull(),
   orderStatus: text('order_status', {
     enum: ['NEW', 'AWAITING_CONFIRMATION', 'CONFIRMED', 'READY_TO_SHIP', 'SHIPPED', 'CANCELLED'],
@@ -420,6 +427,8 @@ export const merchantOrders = sqliteTable('merchant_orders', {
   baseAmount: real('base_amount').notNull(),
   uniqueAmount: real('unique_amount'),
   paidAmount: real('paid_amount'),
+  prepaidAmount: real('prepaid_amount').default(0).notNull(),
+  dueAmount: real('due_amount').default(0).notNull(),
   trxId: text('trx_id'),
   matchType: text('match_type'),
   storeCallbackUrl: text('store_callback_url'),
