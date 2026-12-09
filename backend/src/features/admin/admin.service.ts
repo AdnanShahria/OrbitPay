@@ -251,7 +251,7 @@ export async function createAdminProject(
 
   const accountMode: AccountMode = input.accountMode ?? 'WEBHOOK_CONNECTED';
   const verificationMode: VerificationMode = input.verificationMode ?? 'AUTO';
-  const gracePeriodMinutes = input.gracePeriodMinutes ?? 60;
+  const gracePeriodMinutes = input.gracePeriodMinutes ?? 1440;
   const ignoreStorefrontSync = input.ignoreStorefrontSync ?? accountMode === 'STANDALONE';
   const enabledModulesJson = JSON.stringify({
     ecommerce_fulfillment: accountMode === 'WEBHOOK_CONNECTED',

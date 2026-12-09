@@ -104,7 +104,7 @@ export const createProjectSchema = z.object({
       .transform((v) => v.toLowerCase())
   ),
   webhookUrl: optionalWebhookUrl,
-  gracePeriodMinutes: z.number().int().min(5).max(1440).default(60),
+  gracePeriodMinutes: z.number().int().min(5).max(1440).default(1440),
   accountMode: z.enum(ACCOUNT_MODES).default('WEBHOOK_CONNECTED'),
   verificationMode: z.enum(VERIFICATION_MODES).default('AUTO'),
   ignoreStorefrontSync: z.boolean().optional(),

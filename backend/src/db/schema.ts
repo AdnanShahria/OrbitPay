@@ -133,7 +133,7 @@ export const merchants = sqliteTable('merchants', {
   webhookUrl: text('webhook_url').notNull(), // Third-party endpoint (e.g. https://store.orbitsaas.cloud/payment/v1)
   webhookSecret: text('webhook_secret').notNull(), // Used for HMAC-SHA256 signature
   deviceApiKeyHash: text('device_api_key_hash').notNull(), // SHA-256 of the mobile device key
-  gracePeriodMinutes: integer('grace_period_minutes').notNull().default(60),
+  gracePeriodMinutes: integer('grace_period_minutes').notNull().default(1440),
   fcmToken: text('fcm_token'),
   lastSeenAt: integer('last_seen_at', { mode: 'timestamp' }),
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),

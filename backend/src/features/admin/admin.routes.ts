@@ -435,7 +435,7 @@ router.post('/seed-demo', requireAdminAuth, async (c) => {
       id: 'mer_live_orbit_luxe_01',
       storeName: 'Orbit Luxe BD',
       webhookUrl: 'https://luxe.orbitsaas.cloud/payment/v1',
-      gracePeriodMinutes: 60,
+      gracePeriodMinutes: 1440,
     },
     {
       id: 'mer_live_newznbd_02',
@@ -447,13 +447,13 @@ router.post('/seed-demo', requireAdminAuth, async (c) => {
       id: 'mer_live_ecom_03',
       storeName: 'OrbitSaaS Cloud Store',
       webhookUrl: 'https://ecom.orbitsaas.cloud/payment/v1',
-      gracePeriodMinutes: 60,
+      gracePeriodMinutes: 1440,
     },
     {
       id: 'mer_live_nuzain_04',
       storeName: 'Nuzain',
       webhookUrl: 'https://nuzainbd.orbitsaas.cloud/payment/v1',
-      gracePeriodMinutes: 60,
+      gracePeriodMinutes: 1440,
     },
   ];
 

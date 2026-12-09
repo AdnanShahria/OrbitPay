@@ -50,7 +50,7 @@ export const registerMerchantSchema = z.object({
     .transform((v) => v.toLowerCase())
     .optional(),
   webhookUrl: optionalWebhookUrl.default(''),
-  gracePeriodMinutes: z.number().int().min(5).max(1440).optional().default(60),
+  gracePeriodMinutes: z.number().int().min(5).max(1440).optional().default(1440),
 });
 
 export const listMerchantWebhooksQuerySchema = z.object({

@@ -60,7 +60,7 @@ import {
   type DeviceStatusSnapshot,
 } from './verification.engine';
 
-const OPEN_INTENT_DEFAULT_TTL_MINUTES = 15;
+const OPEN_INTENT_DEFAULT_TTL_MINUTES = 1440;
 
 export function resolvePublicOrigin(requestUrl: string, productionDomain?: string): string {
   const parsed = new URL(requestUrl);

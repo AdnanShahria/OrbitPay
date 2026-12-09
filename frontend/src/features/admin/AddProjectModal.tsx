@@ -63,7 +63,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
   const [projectId, setProjectId] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [showOptionalWebhook, setShowOptionalWebhook] = useState(false);
-  const [gracePeriod, setGracePeriod] = useState('60');
+  const [gracePeriod, setGracePeriod] = useState('1440');
 
   // Optional initial MFS wallets
   const [showInitialWallets, setShowInitialWallets] = useState(false);
@@ -110,7 +110,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
     setProjectId('');
     setWebhookUrl('');
     setShowOptionalWebhook(false);
-    setGracePeriod('60');
+    setGracePeriod('1440');
     setShowInitialWallets(false);
     setBkashNumber('');
     setNagadNumber('');
@@ -136,7 +136,7 @@ export function AddProjectModal({ isOpen, onClose }: AddProjectModalProps) {
     const trimmedEmail = ownerEmail.trim();
     const trimmedOwnerName = ownerName.trim();
     const trimmedPassword = ownerPassword.trim();
-    const parsedGrace = gracePeriod.trim() === '' ? 60 : Number(gracePeriod);
+    const parsedGrace = gracePeriod.trim() === '' ? 1440 : Number(gracePeriod);
 
     if (trimmedStore.length < 2) {
       setValidationError('Account / storefront name must be at least 2 characters.');

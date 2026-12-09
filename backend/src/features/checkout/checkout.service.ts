@@ -775,7 +775,7 @@ async function escalatePaymentToManualReview(
   }
 ): Promise<VerifyResult> {
   const now = new Date();
-  const graceMinutes = merchant.gracePeriodMinutes || 60;
+  const graceMinutes = merchant.gracePeriodMinutes || 1440;
   const expiresAt = new Date(now.getTime() + graceMinutes * 60 * 1000);
 
   const updatedIntents = await db
@@ -1603,7 +1603,7 @@ export async function verifyCheckoutPayment(
     };
   }
 
-  const graceMinutes = merchant.gracePeriodMinutes || 60;
+  const graceMinutes = merchant.gracePeriodMinutes || 1440;
   const graceExpiresAt = new Date(now.getTime() + graceMinutes * 60 * 1000);
   const queueId = `que_${generateSecureToken(16)}`;
 

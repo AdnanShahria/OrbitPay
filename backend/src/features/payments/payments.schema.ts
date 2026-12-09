@@ -65,7 +65,7 @@ export const createPaymentIntentSchema = z.object({
       z.literal(''),
     ])
     .optional(),
-  expiresInMinutes: z.number().int().min(5).max(120).optional().default(15),
+  expiresInMinutes: z.number().int().min(5).max(1440).optional().default(1440),
   customer: z
     .object({
       name: z.string().trim().max(150).optional(),

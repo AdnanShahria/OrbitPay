@@ -320,7 +320,7 @@ export async function registerMerchant(
     apiKeyHash,
     apiKeyPrefix,
     publishableKey,
-    gracePeriodMinutes: input.gracePeriodMinutes || 60,
+    gracePeriodMinutes: input.gracePeriodMinutes || 1440,
     isActive: true,
     createdAt: now,
     updatedAt: now,
