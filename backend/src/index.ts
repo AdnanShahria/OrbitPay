@@ -1,7 +1,10 @@
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
+import { z } from 'zod';
 import type { AppContextEnv } from './shared/types';
 import { authMasterAdminMiddleware, dbMiddleware, errorHandler } from './shared/middleware';
+import { timingSafeEqual } from './shared/crypto';
+import { runCronScope } from './cron/scheduler';
 import checkoutRoutes from './features/checkout/checkout.routes';
 import deviceRoutes from './features/device/device.routes';
 import walletsRoutes from './features/wallets/wallets.routes';
@@ -55,8 +58,14 @@ app.use('*', async (c, next) => {
   return corsMiddleware(c, next);
 });
 
-// 2. Attach Drizzle D1 Database Client & prevent HTTP/edge caching on auth/admin APIs
-app.use('*', dbMiddleware);
+// 2. Attach Drizzle D1 Database Client (skipping health endpoints) & prevent HTTP/edge caching on auth/admin APIs
+app.use('*', async (c, next) => {
+  if (c.req.path === '/health' || c.req.path === '/api/v1/health') {
+    await next();
+    return;
+  }
+  return dbMiddleware(c, next);
+});
 app.use('/api/v1/admin/*', async (c, next) => {
   await next();
   c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -130,6 +139,31 @@ app.route('/api/v1/router', routerRoutes);
 app.post('/api/v1/webhooks/retry', authMasterAdminMiddleware, async (c) => {
   const db = c.get('db');
   const result = await processWebhookRetries(db, c.env);
+  return c.json({ success: true, data: result });
+});
+
+// 7. Internal Consolidated Cron Trigger (Protected by timing-safe x-cron-secret or Master Admin auth)
+const internalCronAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) => {
+  const providedSecret = c.req.header('x-cron-secret')?.trim();
+  const expectedSecret = c.env.CRON_SECRET?.trim();
+  if (providedSecret && expectedSecret && timingSafeEqual(providedSecret, expectedSecret)) {
+    await next();
+    return;
+  }
+  return authMasterAdminMiddleware(c, next);
+};
+
+const internalCronBodySchema = z.object({
+  scope: z.enum(['minute', 'hourly', 'monthly', 'all']).default('all'),
+});
+
+app.post('/api/v1/internal/cron', internalCronAuthMiddleware, async (c) => {
+  const db = c.get('db');
+  const body = await c.req.json().catch(() => ({}));
+  const { scope } = internalCronBodySchema.parse(body ?? {});
+  const result = await runCronScope(db, c.env, new Date(), scope, {
+    ignoreMinuteWindow: scope === 'hourly',
+  });
   return c.json({ success: true, data: result });
 });
 

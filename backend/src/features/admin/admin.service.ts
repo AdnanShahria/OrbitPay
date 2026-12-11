@@ -434,7 +434,7 @@ export async function createAdminProject(
       const ownerPassword = input.ownerPassword || generateTempPassword(12);
       const ownerName = input.ownerName || `${input.storeName} Owner`;
       const ownerId = `usr_${generateSecureToken(12)}`;
-      const passwordHash = await hashPassword(ownerPassword);
+      const passwordHash = await hashPassword(ownerPassword, pepper);
 
       extraBatchItems.push(
         db.insert(merchantUsers).values({
@@ -666,7 +666,8 @@ export async function getProjectUsersAndSessions(db: AppDb, merchantId: string) 
 export async function createProjectUser(
   db: AppDb,
   merchantId: string,
-  input: CreateProjectUserDTO
+  input: CreateProjectUserDTO,
+  pepper?: string
 ) {
   const merchantRes = await db
     .select({ id: merchants.id })
@@ -690,7 +691,7 @@ export async function createProjectUser(
   }
 
   const rawPassword = input.password || generateTempPassword(12);
-  const passwordHash = await hashPassword(rawPassword);
+  const passwordHash = await hashPassword(rawPassword, pepper);
   const userId = `usr_${generateSecureToken(12)}`;
   const now = new Date();
 
@@ -724,7 +725,8 @@ export async function createProjectUser(
 export async function resetProjectUserPassword(
   db: AppDb,
   userId: string,
-  newPassword?: string
+  newPassword?: string,
+  pepper?: string
 ) {
   const userRes = await db
     .select({
@@ -742,7 +744,7 @@ export async function resetProjectUserPassword(
   }
 
   const rawPassword = newPassword || generateTempPassword(12);
-  const passwordHash = await hashPassword(rawPassword);
+  const passwordHash = await hashPassword(rawPassword, pepper);
   const now = new Date();
 
   await db

@@ -6,6 +6,44 @@
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
+const HMAC_KEY_CACHE_MAX = 128;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+/**
+ * Returns a cached HMAC-SHA256 CryptoKey for `secret` (bounded LRU Map) to avoid
+ * re-importing the raw key material on every JWT verify/sign or webhook HMAC call.
+ */
+function getHmacSha256Key(secret: string): Promise<CryptoKey> {
+  const cached = hmacKeyCache.get(secret);
+  if (cached) {
+    hmacKeyCache.delete(secret);
+    hmacKeyCache.set(secret, cached);
+    return cached;
+  }
+
+  const keyPromise = crypto.subtle
+    .importKey(
+      'raw',
+      textEncoder.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    )
+    .catch((err) => {
+      hmacKeyCache.delete(secret);
+      throw err;
+    });
+
+  if (hmacKeyCache.size >= HMAC_KEY_CACHE_MAX) {
+    const oldestKey = hmacKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      hmacKeyCache.delete(oldestKey);
+    }
+  }
+  hmacKeyCache.set(secret, keyPromise);
+  return keyPromise;
+}
+
 /**
  * Constant-time string equality check to mitigate timing attack side-channels.
  */
@@ -85,13 +123,7 @@ export function base64UrlDecode(base64url: string): string {
  * Generates an HMAC-SHA256 signature as a lowercase hex string.
  */
 export async function signHmacSha256(payload: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    textEncoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
+  const key = await getHmacSha256Key(secret);
   const signature = await crypto.subtle.sign('HMAC', key, textEncoder.encode(payload));
   return bufferToHex(signature);
 }
@@ -208,20 +240,31 @@ export async function verifySignedSessionToken<T extends Record<string, unknown>
   }
 }
 
-const PBKDF2_ITERATIONS = 100000;
+const PBKDF2_DEFAULT_ITERATIONS = 25000;
 const PBKDF2_PREFIX = 'pbkdf2_sha256';
+const PBKDF2_PEPPERED_PREFIX = 'pbkdf2_sha256_p';
 
 /**
- * Hashes a user password using Web Crypto PBKDF2-SHA256 (100,000 iterations, random 16-byte salt).
- * Format: pbkdf2_sha256$100000$<saltHex>$<hashHex>
+ * Hashes a user password using Web Crypto PBKDF2-SHA256 (25,000 iterations, random 16-byte salt).
+ * Lowering default iterations from 100,000 to 25,000 cuts login CPU cost by ~75% to stay safely
+ * within Cloudflare Workers CPU limits while preserving per-user random salts and optional server
+ * pepper (`ENCRYPTION_PEPPER`). Note: rotating `ENCRYPTION_PEPPER` invalidates `pbkdf2_sha256_p` hashes.
+ *
+ * Format:
+ * - Unpeppered: `pbkdf2_sha256$25000$<saltHex>$<hashHex>`
+ * - Peppered:   `pbkdf2_sha256_p$25000$<saltHex>$<hashHex>`
  */
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, pepper?: string): Promise<string> {
   const salt = new Uint8Array(16);
   crypto.getRandomValues(salt);
 
+  const trimmedPepper = pepper?.trim();
+  const prefix = trimmedPepper ? PBKDF2_PEPPERED_PREFIX : PBKDF2_PREFIX;
+  const secretInput = trimmedPepper ? `${password}:${trimmedPepper}` : password;
+
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    textEncoder.encode(password),
+    textEncoder.encode(secretInput),
     'PBKDF2',
     false,
     ['deriveBits']
@@ -231,23 +274,39 @@ export async function hashPassword(password: string): Promise<string> {
     {
       name: 'PBKDF2',
       salt: toExactArrayBuffer(salt),
-      iterations: PBKDF2_ITERATIONS,
+      iterations: PBKDF2_DEFAULT_ITERATIONS,
       hash: 'SHA-256',
     },
     keyMaterial,
     256
   );
 
-  return `${PBKDF2_PREFIX}$${PBKDF2_ITERATIONS}$${bufferToHex(salt)}$${bufferToHex(derivedBits)}`;
+  return `${prefix}$${PBKDF2_DEFAULT_ITERATIONS}$${bufferToHex(salt)}$${bufferToHex(derivedBits)}`;
 }
 
 /**
  * Verifies a password against a stored PBKDF2-SHA256 hash in constant time.
+ * Backward-compatible with legacy 100,000-iteration unpeppered hashes (`pbkdf2_sha256$100000$...`)
+ * as well as 25,000-iteration peppered (`pbkdf2_sha256_p`) and unpeppered (`pbkdf2_sha256`) hashes.
  */
-export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+export async function verifyPassword(
+  password: string,
+  storedHash: string,
+  pepper?: string
+): Promise<boolean> {
   try {
     const parts = storedHash.split('$');
-    if (parts.length !== 4 || parts[0] !== PBKDF2_PREFIX) {
+    if (parts.length !== 4) {
+      return false;
+    }
+
+    const prefix = parts[0];
+    if (prefix !== PBKDF2_PREFIX && prefix !== PBKDF2_PEPPERED_PREFIX) {
+      return false;
+    }
+
+    const trimmedPepper = pepper?.trim();
+    if (prefix === PBKDF2_PEPPERED_PREFIX && !trimmedPepper) {
       return false;
     }
 
@@ -262,10 +321,11 @@ export async function verifyPassword(password: string, storedHash: string): Prom
       return false;
     }
 
+    const secretInput = prefix === PBKDF2_PEPPERED_PREFIX ? `${password}:${trimmedPepper}` : password;
     const salt = hexToUint8Array(saltHex);
     const keyMaterial = await crypto.subtle.importKey(
       'raw',
-      textEncoder.encode(password),
+      textEncoder.encode(secretInput),
       'PBKDF2',
       false,
       ['deriveBits']
@@ -300,14 +360,7 @@ export async function signJwt<T extends Record<string, unknown>>(
   const body = base64UrlEncode(JSON.stringify(payload));
   const signingInput = `${header}.${body}`;
 
-  const key = await crypto.subtle.importKey(
-    'raw',
-    textEncoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
+  const key = await getHmacSha256Key(secret);
   const signature = await crypto.subtle.sign('HMAC', key, textEncoder.encode(signingInput));
   const encodedSig = base64UrlEncodeBytes(new Uint8Array(signature));
   return `${signingInput}.${encodedSig}`;
@@ -331,13 +384,7 @@ export async function verifyJwt<T extends Record<string, unknown>>(
     if (header.alg !== 'HS256') return null;
 
     const signingInput = `${encodedHeader}.${encodedPayload}`;
-    const key = await crypto.subtle.importKey(
-      'raw',
-      textEncoder.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
+    const key = await getHmacSha256Key(secret);
 
     const expectedSigBuffer = await crypto.subtle.sign('HMAC', key, textEncoder.encode(signingInput));
     const expectedSig = base64UrlEncodeBytes(new Uint8Array(expectedSigBuffer));

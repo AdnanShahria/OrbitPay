@@ -25,6 +25,7 @@ export interface Env {
   MASTER_ADMIN_KEY?: string;
   ENCRYPTION_PEPPER?: string;
   JWT_SECRET?: string;
+  CRON_SECRET?: string;
   ENVIRONMENT?: string;
   PRODUCTION_DOMAIN?: string;
 

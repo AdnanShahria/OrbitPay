@@ -118,9 +118,22 @@ export async function authenticateJwtSession(
   }
 
   const now = new Date();
-  const sessionRes = await db
-    .select()
+  const rows = await db
+    .select({
+      sessionId: authSessions.id,
+      userId: merchantUsers.id,
+      userRole: merchantUsers.role,
+      merchant: merchants,
+    })
     .from(authSessions)
+    .innerJoin(
+      merchantUsers,
+      and(eq(merchantUsers.id, authSessions.userId), eq(merchantUsers.isActive, true))
+    )
+    .innerJoin(
+      merchants,
+      and(eq(merchants.id, authSessions.merchantId), eq(merchants.isActive, true))
+    )
     .where(
       and(
         eq(authSessions.id, claims.sid),
@@ -132,36 +145,16 @@ export async function authenticateJwtSession(
     )
     .limit(1);
 
-  if (!sessionRes[0]) {
-    throw new UnauthorizedError('Session revoked or expired');
+  const row = rows[0];
+  if (!row) {
+    throw new UnauthorizedError('Session revoked, expired, or account inactive');
   }
 
-  const userRes = await db
-    .select()
-    .from(merchantUsers)
-    .where(and(eq(merchantUsers.id, claims.sub), eq(merchantUsers.isActive, true)))
-    .limit(1);
-
-  if (!userRes[0]) {
-    throw new UnauthorizedError('User account is inactive');
-  }
-
-  const merchantRes = await db
-    .select()
-    .from(merchants)
-    .where(and(eq(merchants.id, claims.merchantId), eq(merchants.isActive, true)))
-    .limit(1);
-
-  const merchant = merchantRes[0];
-  if (!merchant) {
-    throw new UnauthorizedError('Merchant not found or inactive');
-  }
-
-  c.set('merchant', merchant);
-  c.set('merchantId', merchant.id);
-  c.set('userId', userRes[0].id);
-  c.set('sessionId', sessionRes[0].id);
-  c.set('userRole', userRes[0].role);
+  c.set('merchant', row.merchant);
+  c.set('merchantId', row.merchant.id);
+  c.set('userId', row.userId);
+  c.set('sessionId', row.sessionId);
+  c.set('userRole', row.userRole);
   c.set('authType', 'jwt');
 }
 
@@ -388,12 +381,18 @@ export const authMerchantMiddleware: MiddlewareHandler<AppContextEnv> = async (c
   throw new UnauthorizedError('Invalid merchant credentials or merchant is inactive');
 };
 
+const LAST_SEEN_THROTTLE_MS = 60_000;
+
+function isLastSeenStale(lastSeenAt: Date | null | undefined, now: Date): boolean {
+  return !lastSeenAt || now.getTime() - lastSeenAt.getTime() > LAST_SEEN_THROTTLE_MS;
+}
+
 /**
  * Android Device Companion Authentication Middleware
  * Accepts EITHER:
  * - Authorization: Bearer <jwt> (3 segments, checked against auth_sessions)
  * - X-Device-Key (checked against merchant_devices.device_key_hash first, falling back to merchants.device_api_key_hash)
- * Updates BOTH merchant_devices.last_seen_at and merchants.last_seen_at on every authenticated device request.
+ * Throttles `last_seen_at` D1 writes (>60s stale or null) and runs them via `safeWaitUntil`.
  */
 export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) => {
   const db = c.get('db') || getDb(c.env.DB);
@@ -404,19 +403,24 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
 
   if (bearerToken && bearerToken.split('.').length === 3) {
     await authenticateJwtSession(c, db, bearerToken, merchantIdHeader);
-    const merchantId = c.get('merchantId')!;
+    const merchant = c.get('merchant')!;
+    const pendingUpdates: Promise<unknown>[] = [];
 
-    await db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchantId));
+    if (isLastSeenStale(merchant.lastSeenAt, now)) {
+      pendingUpdates.push(
+        db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id))
+      );
+    }
 
     if (deviceKey) {
       const pepper = c.env.ENCRYPTION_PEPPER || '';
       const keyHash = await hashDeviceApiKey(deviceKey, pepper);
       const deviceRows = await db
-        .select({ id: merchantDevices.id })
+        .select({ id: merchantDevices.id, lastSeenAt: merchantDevices.lastSeenAt })
         .from(merchantDevices)
         .where(
           and(
-            eq(merchantDevices.merchantId, merchantId),
+            eq(merchantDevices.merchantId, merchant.id),
             eq(merchantDevices.deviceKeyHash, keyHash),
             eq(merchantDevices.isActive, true)
           )
@@ -425,11 +429,19 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
 
       if (deviceRows[0]) {
         c.set('deviceId', deviceRows[0].id);
-        await db
-          .update(merchantDevices)
-          .set({ lastSeenAt: now })
-          .where(eq(merchantDevices.id, deviceRows[0].id));
+        if (isLastSeenStale(deviceRows[0].lastSeenAt, now)) {
+          pendingUpdates.push(
+            db
+              .update(merchantDevices)
+              .set({ lastSeenAt: now })
+              .where(eq(merchantDevices.id, deviceRows[0].id))
+          );
+        }
       }
+    }
+
+    if (pendingUpdates.length > 0) {
+      safeWaitUntil(c, Promise.all(pendingUpdates));
     }
 
     await next();
@@ -463,10 +475,20 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
         throw new UnauthorizedError('Merchant is inactive or not found');
       }
 
-      await Promise.all([
-        db.update(merchantDevices).set({ lastSeenAt: now }).where(eq(merchantDevices.id, device.id)),
-        db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id)),
-      ]);
+      const pendingUpdates: Promise<unknown>[] = [];
+      if (isLastSeenStale(device.lastSeenAt, now)) {
+        pendingUpdates.push(
+          db.update(merchantDevices).set({ lastSeenAt: now }).where(eq(merchantDevices.id, device.id))
+        );
+      }
+      if (isLastSeenStale(merchant.lastSeenAt, now)) {
+        pendingUpdates.push(
+          db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id))
+        );
+      }
+      if (pendingUpdates.length > 0) {
+        safeWaitUntil(c, Promise.all(pendingUpdates));
+      }
 
       c.set('merchant', merchant);
       c.set('merchantId', merchant.id);
@@ -495,7 +517,12 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
       throw new UnauthorizedError('Invalid device API key or merchant is inactive');
     }
 
-    await db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id));
+    if (isLastSeenStale(merchant.lastSeenAt, now)) {
+      safeWaitUntil(
+        c,
+        db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id))
+      );
+    }
 
     c.set('merchant', merchant);
     c.set('merchantId', merchant.id);

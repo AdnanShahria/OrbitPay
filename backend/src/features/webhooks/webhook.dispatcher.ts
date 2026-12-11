@@ -5,6 +5,7 @@ import {
   merchants,
   merchantDevices,
   merchantProjects,
+  type MerchantProjectRecord,
   type MerchantRecord,
 } from '../../db/schema';
 import { pushToMerchantWebSockets } from '../../router/push-hub';
@@ -255,25 +256,69 @@ export async function dispatchWebhook(
  */
 export async function processWebhookRetries(
   db: AppDb,
-  env?: Env
+  env?: Env,
+  batchLimit = 10
 ): Promise<{ processed: number; succeeded: number; failed: number }> {
   const now = new Date();
   const pendingDeliveries = await db
     .select()
     .from(webhookDeliveries)
     .where(and(eq(webhookDeliveries.status, 'RETRYING'), lte(webhookDeliveries.nextRetryAt, now)))
-    .limit(20);
+    .limit(batchLimit);
+
+  if (pendingDeliveries.length === 0) {
+    return { processed: 0, succeeded: 0, failed: 0 };
+  }
+
+  const merchantIds = Array.from(new Set(pendingDeliveries.map((d) => d.merchantId)));
+  const merchantRows = await db
+    .select()
+    .from(merchants)
+    .where(inArray(merchants.id, merchantIds));
+  const merchantMap = new Map<string, MerchantRecord>(merchantRows.map((m) => [m.id, m]));
+
+  const parsedEntries = pendingDeliveries.map((delivery) => {
+    try {
+      const parsedData = JSON.parse(delivery.payloadJson);
+      const innerData = parsedData.data || parsedData;
+      const resolvedProjectId =
+        delivery.projectId ??
+        (typeof innerData?.projectId === 'string' ? innerData.projectId : undefined);
+      return { delivery, innerData, resolvedProjectId, parseError: false as const };
+    } catch {
+      return {
+        delivery,
+        innerData: undefined,
+        resolvedProjectId: undefined,
+        parseError: true as const,
+      };
+    }
+  });
+
+  const projectIds = Array.from(
+    new Set(
+      parsedEntries
+        .map((entry) => entry.resolvedProjectId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const projectMap = new Map<string, MerchantProjectRecord>();
+  if (projectIds.length > 0) {
+    const projectRows = await db
+      .select()
+      .from(merchantProjects)
+      .where(inArray(merchantProjects.id, projectIds));
+    for (const proj of projectRows) {
+      projectMap.set(proj.id, proj);
+    }
+  }
 
   let succeeded = 0;
   let failed = 0;
 
-  for (const delivery of pendingDeliveries) {
-    const merchantResult = await db
-      .select()
-      .from(merchants)
-      .where(eq(merchants.id, delivery.merchantId))
-      .limit(1);
-    const merchant = merchantResult[0];
+  for (const entry of parsedEntries) {
+    const { delivery, innerData, resolvedProjectId, parseError } = entry;
+    const merchant = merchantMap.get(delivery.merchantId);
 
     if (!merchant || !merchant.isActive) {
       await db
@@ -284,26 +329,17 @@ export async function processWebhookRetries(
       continue;
     }
 
+    if (parseError || !innerData) {
+      failed++;
+      continue;
+    }
+
     try {
-      const parsedData = JSON.parse(delivery.payloadJson);
-      const innerData = parsedData.data || parsedData;
-      const resolvedProjectId =
-        delivery.projectId ??
-        (typeof innerData?.projectId === 'string' ? innerData.projectId : undefined);
-      const projectRow = resolvedProjectId
-        ? (
-            await db
-              .select()
-              .from(merchantProjects)
-              .where(
-                and(
-                  eq(merchantProjects.id, resolvedProjectId),
-                  eq(merchantProjects.merchantId, merchant.id)
-                )
-              )
-              .limit(1)
-          )[0]
-        : undefined;
+      const candidateProject = resolvedProjectId ? projectMap.get(resolvedProjectId) : undefined;
+      const projectRow =
+        candidateProject && candidateProject.merchantId === merchant.id
+          ? candidateProject
+          : undefined;
 
       const candidateOverride =
         typeof innerData?.callbackUrl === 'string' && innerData.callbackUrl

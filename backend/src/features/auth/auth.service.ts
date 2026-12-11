@@ -101,7 +101,11 @@ export async function loginUser(
     throw new UnauthorizedError('Invalid email or password');
   }
 
-  const passwordValid = await verifyPassword(input.password, user.passwordHash);
+  const passwordValid = await verifyPassword(
+    input.password,
+    user.passwordHash,
+    env.ENCRYPTION_PEPPER
+  );
   if (!passwordValid) {
     throw new UnauthorizedError('Invalid email or password');
   }

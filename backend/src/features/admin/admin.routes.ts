@@ -239,7 +239,12 @@ router.post('/auth/users', requireAdminAuth, requireSuperAdminMiddleware, async 
   const body = await c.req.json().catch(() => ({}));
   const input = createAdminUserSchema.parse(body);
 
-  const created = await createAdminUser(db, input, extractAdminActor(c));
+  const created = await createAdminUser(
+    db,
+    input,
+    extractAdminActor(c),
+    c.env.ENCRYPTION_PEPPER
+  );
   return c.json({ success: true, data: created }, 201);
 });
 
@@ -253,7 +258,13 @@ router.patch('/auth/users/:id', requireAdminAuth, requireSuperAdminMiddleware, a
   const body = await c.req.json().catch(() => ({}));
   const input = updateAdminUserSchema.parse(body);
 
-  const updated = await updateAdminUser(db, id, input, extractAdminActor(c));
+  const updated = await updateAdminUser(
+    db,
+    id,
+    input,
+    extractAdminActor(c),
+    c.env.ENCRYPTION_PEPPER
+  );
   return c.json({ success: true, data: updated });
 });
 
@@ -282,20 +293,27 @@ router.get('/system/health', requireAdminAuth, async (c) => {
 
 /**
  * POST /api/v1/admin/system/ensure-schema
+ * POST /api/v1/admin/repair-schema
  * Idempotently runs runtime D1 schema bootstrap and returns updated table health.
  */
-router.post('/system/ensure-schema', requireAdminAuth, async (c) => {
-  const db = c.get('db');
+async function handleRepairSchema(db: AppDb) {
   await ensureRuntimeSchema(db, { force: true });
   const tables = await checkCoreTablesHealth(db);
-
-  return c.json({
+  return {
     success: true,
     data: {
       ensured: true,
       tables,
     },
-  });
+  };
+}
+
+router.post('/system/ensure-schema', requireAdminAuth, async (c) => {
+  return c.json(await handleRepairSchema(c.get('db')));
+});
+
+router.post('/repair-schema', requireAdminAuth, async (c) => {
+  return c.json(await handleRepairSchema(c.get('db')));
 });
 
 /**
@@ -494,7 +512,7 @@ router.post('/projects/:id/users', requireAdminAuth, async (c) => {
   const body = await c.req.json();
   const input = createProjectUserSchema.parse(body);
 
-  const created = await createProjectUser(db, projectId, input);
+  const created = await createProjectUser(db, projectId, input, c.env.ENCRYPTION_PEPPER);
   return c.json({ success: true, data: created }, 201);
 });
 
@@ -508,7 +526,7 @@ router.post('/users/:userId/reset-password', requireAdminAuth, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const input = resetUserPasswordSchema.parse(body);
 
-  const result = await resetProjectUserPassword(db, userId, input.password);
+  const result = await resetProjectUserPassword(db, userId, input.password, c.env.ENCRYPTION_PEPPER);
   return c.json({ success: true, data: result });
 });
 

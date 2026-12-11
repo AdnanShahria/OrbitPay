@@ -194,7 +194,7 @@ export async function loginAdminWithPassword(
     throw new UnauthorizedError('Invalid admin email or password');
   }
 
-  const valid = await verifyPassword(password, user.passwordHash);
+  const valid = await verifyPassword(password, user.passwordHash, env.ENCRYPTION_PEPPER);
   if (!valid) {
     throw new UnauthorizedError('Invalid admin email or password');
   }
@@ -406,7 +406,7 @@ export async function getAdminAuthContext(db: AppDb, c: Context<AppContextEnv>) 
  */
 export async function bootstrapFirstAdmin(
   db: AppDb,
-  _env: Env,
+  env: Env,
   input: BootstrapAdminDTO,
   meta: AdminRequestMeta & { actor?: AdminActor }
 ) {
@@ -419,7 +419,7 @@ export async function bootstrapFirstAdmin(
   }
 
   const normalizedEmail = input.email.trim().toLowerCase();
-  const passwordHash = await hashPassword(input.password);
+  const passwordHash = await hashPassword(input.password, env.ENCRYPTION_PEPPER);
   const now = new Date();
   const id = `adm_${generateSecureToken(12)}`;
 
@@ -594,7 +594,8 @@ export async function revokeSpecificAdminSession(
 export async function createAdminUser(
   db: AppDb,
   input: CreateAdminUserDTO,
-  actor: AdminActor
+  actor: AdminActor,
+  pepper?: string
 ) {
   await ensureRuntimeSchema(db);
 
@@ -611,7 +612,7 @@ export async function createAdminUser(
 
   const wasGenerated = !input.password;
   const rawPassword = input.password || generateTempPassword(12);
-  const passwordHash = await hashPassword(rawPassword);
+  const passwordHash = await hashPassword(rawPassword, pepper);
   const now = new Date();
   const id = `adm_${generateSecureToken(12)}`;
 
@@ -651,7 +652,8 @@ export async function updateAdminUser(
   db: AppDb,
   id: string,
   input: UpdateAdminUserDTO,
-  actor: AdminActor
+  actor: AdminActor,
+  pepper?: string
 ) {
   await ensureRuntimeSchema(db);
 
@@ -684,10 +686,10 @@ export async function updateAdminUser(
 
   if (input.resetPassword === true) {
     generatedPassword = generateTempPassword(12);
-    patch.passwordHash = await hashPassword(generatedPassword);
+    patch.passwordHash = await hashPassword(generatedPassword, pepper);
     passwordWasReset = true;
   } else if (typeof input.resetPassword === 'string') {
-    patch.passwordHash = await hashPassword(input.resetPassword);
+    patch.passwordHash = await hashPassword(input.resetPassword, pepper);
     passwordWasReset = true;
   }
 

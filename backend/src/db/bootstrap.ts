@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { AppDb } from './client';
+import { getD1Binding, type AppDb } from './client';
 
 const CORE_TABLE_STATEMENTS: readonly string[] = [
   // 0001_router_tables
@@ -436,7 +436,9 @@ const CORE_HEALTH_TABLES = [
   'platform_settings',
 ] as const;
 
-let schemaReadyPromise: Promise<void> | null = null;
+const readyD1Databases = new WeakSet<D1Database>();
+const readyFallbackDbs = new WeakSet<AppDb>();
+const inFlightSchemaChecks = new WeakMap<object, Promise<void>>();
 
 function isIgnorableSchemaError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
@@ -447,47 +449,104 @@ function isIgnorableSchemaError(err: unknown): boolean {
   );
 }
 
+async function probeSchemaParity(db: AppDb, d1?: D1Database): Promise<boolean> {
+  try {
+    if (d1) {
+      await d1.batch([
+        d1.prepare('SELECT 1 FROM `merchant_project_wallets` LIMIT 1'),
+        d1.prepare('SELECT 1 FROM `platform_settings` LIMIT 1'),
+        d1.prepare('SELECT `due_amount` FROM `merchant_orders` LIMIT 1'),
+        d1.prepare('SELECT `slug` FROM `merchants` LIMIT 1'),
+      ]);
+      return true;
+    }
+
+    await db.run(sql.raw('SELECT 1 FROM `merchant_project_wallets` LIMIT 1'));
+    await db.run(sql.raw('SELECT 1 FROM `platform_settings` LIMIT 1'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function runFullSchemaHealing(db: AppDb): Promise<void> {
+  for (const stmt of CORE_TABLE_STATEMENTS) {
+    await db.run(sql.raw(stmt));
+  }
+  for (const alterStmt of ALTER_COLUMN_STATEMENTS) {
+    try {
+      await db.run(sql.raw(alterStmt));
+    } catch (err) {
+      if (!isIgnorableSchemaError(err)) {
+        throw err;
+      }
+    }
+  }
+  for (const idxStmt of POST_ALTER_INDEX_STATEMENTS) {
+    try {
+      await db.run(sql.raw(idxStmt));
+    } catch (err) {
+      if (!isIgnorableSchemaError(err)) {
+        throw err;
+      }
+    }
+  }
+}
+
 /**
- * Idempotently ensures all runtime-critical D1 tables and columns across migrations
- * 0001–0006 exist even if remote migrations lag behind.
+ * Idempotently ensures all runtime-critical D1 tables and columns exist.
+ * On normal hot-path calls, performs a single fast-path probe (cached per D1Database in a WeakSet)
+ * and skips the 93-DDL sequence unless tables/columns are missing or `{ force: true }` is passed.
  */
 export function ensureRuntimeSchema(
   db: AppDb,
   options?: { force?: boolean }
 ): Promise<void> {
-  if (options?.force) {
-    schemaReadyPromise = null;
+  const d1 = getD1Binding(db);
+  const cacheKey: object = d1 ?? db;
+  const force = Boolean(options?.force);
+
+  if (!force) {
+    if (d1 ? readyD1Databases.has(d1) : readyFallbackDbs.has(db)) {
+      return Promise.resolve();
+    }
+  } else {
+    if (d1) {
+      readyD1Databases.delete(d1);
+    } else {
+      readyFallbackDbs.delete(db);
+    }
+    inFlightSchemaChecks.delete(cacheKey);
   }
 
-  if (!schemaReadyPromise) {
-    schemaReadyPromise = (async () => {
-      for (const stmt of CORE_TABLE_STATEMENTS) {
-        await db.run(sql.raw(stmt));
-      }
-      for (const alterStmt of ALTER_COLUMN_STATEMENTS) {
-        try {
-          await db.run(sql.raw(alterStmt));
-        } catch (err) {
-          if (!isIgnorableSchemaError(err)) {
-            throw err;
-          }
-        }
-      }
-      for (const idxStmt of POST_ALTER_INDEX_STATEMENTS) {
-        try {
-          await db.run(sql.raw(idxStmt));
-        } catch (err) {
-          if (!isIgnorableSchemaError(err)) {
-            throw err;
-          }
-        }
-      }
-    })().catch((err) => {
-      schemaReadyPromise = null;
-      throw err;
-    });
+  const existing = inFlightSchemaChecks.get(cacheKey);
+  if (existing) {
+    return existing;
   }
-  return schemaReadyPromise;
+
+  const promise = (async () => {
+    if (!force && (await probeSchemaParity(db, d1))) {
+      if (d1) {
+        readyD1Databases.add(d1);
+      } else {
+        readyFallbackDbs.add(db);
+      }
+      return;
+    }
+
+    await runFullSchemaHealing(db);
+
+    if (d1) {
+      readyD1Databases.add(d1);
+    } else {
+      readyFallbackDbs.add(db);
+    }
+  })().finally(() => {
+    inFlightSchemaChecks.delete(cacheKey);
+  });
+
+  inFlightSchemaChecks.set(cacheKey, promise);
+  return promise;
 }
 
 /**

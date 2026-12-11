@@ -19,9 +19,6 @@ migrations_dir = "backend/drizzle"
 binding = "R2_BUCKET"
 bucket_name = "orbitpay-r2"
 
-[[send_email]]
-name = "SEND_EMAIL"
-
 [[durable_objects.bindings]]
 name = "PUSH_HUB"
 class_name = "MerchantPushHub"
@@ -37,10 +34,17 @@ new_sqlite_classes = ["MerchantPushHub"]
 
 [triggers]
 crons = [
-  "*/5 * * * *",  # Every 5 minutes: webhook retries, verification queue & checkout session expiry
-  "0 * * * *",    # Every hour: expired router KV, old auth sessions & router logs cleanup
-  "0 0 1 * *",    # Monthly (1st at 00:00 UTC): reset merchant wallet monthly volume quotas
+  "*/5 * * * *",  # Consolidated 5-minute scheduler: minute jobs + hourly cleanup (top of hour) + monthly wallet reset (atomic guard)
 ]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
 
 [vars]
 ENVIRONMENT = "production"
