@@ -81,6 +81,9 @@ import com.orbitsaas.payment.data.remote.LedgerDto
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
 import com.orbitsaas.payment.ui.components.ApproveIntentDialog
+import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
+import com.orbitsaas.payment.ui.components.FeedFilterState
+import com.orbitsaas.payment.ui.components.FilteredEmptyFeedCard
 import com.orbitsaas.payment.ui.components.MediumTagChip
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.PaymentIntentCard
@@ -90,12 +93,15 @@ import com.orbitsaas.payment.ui.components.ProviderDot
 import com.orbitsaas.payment.ui.components.RejectIntentDialog
 import com.orbitsaas.payment.ui.components.SegmentedPillTabs
 import com.orbitsaas.payment.ui.components.StatusPill
+import com.orbitsaas.payment.ui.components.TriggerTimeBadge
 import com.orbitsaas.payment.ui.components.TrustWarningBadge
+import com.orbitsaas.payment.ui.components.filterAndSortFeedItems
 import com.orbitsaas.payment.ui.components.formatBdtAmount
 import com.orbitsaas.payment.ui.components.formatRelativeTime
 import com.orbitsaas.payment.ui.components.isPaymentLinkOrder
 import com.orbitsaas.payment.ui.components.parseIsoEpochMs
 import com.orbitsaas.payment.ui.components.providerDisplayName
+import com.orbitsaas.payment.ui.components.rememberFeedFilterState
 import com.orbitsaas.payment.ui.components.trustFlagDescription
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusAmber
@@ -220,6 +226,32 @@ fun VerifyScreen(
                 }
             )
 
+            val (feedFilter, setFeedFilter) = rememberFeedFilterState()
+            val filteredReviewIntents = remember(state.reviewIntents, feedFilter) {
+                filterAndSortFeedItems(state.reviewIntents, feedFilter) { parseIsoEpochMs(it.createdAt) }
+            }
+            val filteredUnclaimedItems = remember(state.unclaimedItems, feedFilter) {
+                filterAndSortFeedItems(state.unclaimedItems, feedFilter) {
+                    parseIsoEpochMs(it.smsReceivedAt ?: it.verifiedAt)
+                }
+            }
+            val filteredUnpaidOrders = remember(state.unpaidOrders, feedFilter) {
+                filterAndSortFeedItems(state.unpaidOrders, feedFilter) { parseIsoEpochMs(it.createdAt) }
+            }
+
+            val (activeTotalCount, activeFilteredCount) = when (state.selectedTab) {
+                VerifyTab.REVIEW_QUEUE -> state.reviewIntents.size to filteredReviewIntents.size
+                VerifyTab.UNCLAIMED_SMS -> state.unclaimedItems.size to filteredUnclaimedItems.size
+                VerifyTab.ORDER_PAY -> state.unpaidOrders.size to filteredUnpaidOrders.size
+            }
+
+            FeedDateSortFilterBar(
+                filterState = feedFilter,
+                totalCount = activeTotalCount,
+                filteredCount = activeFilteredCount,
+                onFilterChange = setFeedFilter
+            )
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
@@ -246,8 +278,15 @@ fun VerifyScreen(
                                     onRefresh = { viewModel.loadReviewIntents() }
                                 )
                             }
+                        } else if (filteredReviewIntents.isEmpty()) {
+                            item {
+                                FilteredEmptyFeedCard(
+                                    totalCount = state.reviewIntents.size,
+                                    onResetFilter = { setFeedFilter(FeedFilterState()) }
+                                )
+                            }
                         } else {
-                            items(state.reviewIntents, key = { it.id }) { intent ->
+                            items(filteredReviewIntents, key = { it.id }) { intent ->
                                 PaymentIntentCard(
                                     intent = intent,
                                     serverBaseUrl = state.serverUrl,
@@ -279,8 +318,15 @@ fun VerifyScreen(
                             item {
                                 VerifyEmptyCard(onRefresh = { viewModel.loadUnclaimed() })
                             }
+                        } else if (filteredUnclaimedItems.isEmpty()) {
+                            item {
+                                FilteredEmptyFeedCard(
+                                    totalCount = state.unclaimedItems.size,
+                                    onResetFilter = { setFeedFilter(FeedFilterState()) }
+                                )
+                            }
                         } else {
-                            items(state.unclaimedItems, key = { it.id }) { sms ->
+                            items(filteredUnclaimedItems, key = { it.id }) { sms ->
                                 UnclaimedSmsCard(
                                     sms = sms,
                                     onClick = { viewModel.selectSms(sms) }
@@ -309,8 +355,15 @@ fun VerifyScreen(
                                     onRefresh = { viewModel.loadUnpaidOrders() }
                                 )
                             }
+                        } else if (filteredUnpaidOrders.isEmpty()) {
+                            item {
+                                FilteredEmptyFeedCard(
+                                    totalCount = state.unpaidOrders.size,
+                                    onResetFilter = { setFeedFilter(FeedFilterState()) }
+                                )
+                            }
                         } else {
-                            items(state.unpaidOrders, key = { it.externalOrderId }) { order ->
+                            items(filteredUnpaidOrders, key = { it.externalOrderId }) { order ->
                                 VerifyOrderActionCard(
                                     order = order,
                                     isActionInProgress = state.actionInProgressOrderId == order.externalOrderId,
@@ -624,24 +677,34 @@ private fun VerifyOrderActionCard(
         shape = cardShape
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (!order.projectName.isNullOrBlank() || isPaymentLinkOrder(order)) {
+            val triggerEpochMs = remember(order.createdAt) { parseIsoEpochMs(order.createdAt) }
+            if (!order.projectName.isNullOrBlank() || isPaymentLinkOrder(order) || triggerEpochMs != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                        ProjectTagChip(projectName = proj)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
+                            ProjectTagChip(projectName = proj)
+                        }
+                        MediumTagChip(
+                            label = stringResource(
+                                if (isPaymentLinkOrder(order)) R.string.medium_payment_link else R.string.medium_storefront_checkout
+                            ),
+                            icon = if (isPaymentLinkOrder(order)) Icons.Default.Link else Icons.Default.ShoppingBag
+                        )
                     }
-                    MediumTagChip(
-                        label = stringResource(
-                            if (isPaymentLinkOrder(order)) R.string.medium_payment_link else R.string.medium_storefront_checkout
-                        ),
-                        icon = if (isPaymentLinkOrder(order)) Icons.Default.Link else Icons.Default.ShoppingBag
-                    )
+                    TriggerTimeBadge(epochMs = triggerEpochMs)
                 }
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
             }

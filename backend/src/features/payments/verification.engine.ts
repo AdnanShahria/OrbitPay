@@ -33,6 +33,7 @@ export interface DisplayPayload {
   appDomain?: string;
   category?: string;
   referenceLabel?: string;
+  referenceValue?: string;
   title?: string;
   subtitle?: string;
   highlights?: Array<{ label: string; value: string }>;
@@ -709,6 +710,7 @@ export function parseDisplayMetadata(
       appDomain: parsed.appDomain,
       category: parsed.category,
       referenceLabel: parsed.referenceLabel || 'Order',
+      referenceValue: parsed.referenceValue,
       title: parsed.title || `Payment #${externalRefId}`,
       subtitle: parsed.subtitle,
       highlights: Array.isArray(parsed.highlights) ? parsed.highlights : undefined,
@@ -721,6 +723,50 @@ export function parseDisplayMetadata(
       title: `Payment #${externalRefId}`,
     };
   }
+}
+
+const UUID_LIKE_REF_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-r\d+)?$/i;
+
+/**
+ * Resolves a human-friendly order/invoice identifier for notifications when externalRefId is a raw UUID.
+ */
+export function resolveDisplayReferenceValue(
+  display: DisplayPayload | null | undefined,
+  metadataJson?: string | null
+): string | undefined {
+  const cleanCandidate = (raw: unknown): string | undefined => {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+    const val = String(raw).trim();
+    if (!val || UUID_LIKE_REF_REGEX.test(val)) return undefined;
+    return val;
+  };
+
+  const direct = cleanCandidate(display?.referenceValue);
+  if (direct) return direct;
+
+  if (metadataJson) {
+    try {
+      const meta = JSON.parse(metadataJson) as Record<string, unknown>;
+      for (const key of ['invoiceId', 'orderNumber', 'orderNo', 'invoiceNo', 'receiptNo']) {
+        const hit = cleanCandidate(meta?.[key]);
+        if (hit) return hit;
+      }
+    } catch {
+      // Ignore malformed metadata JSON
+    }
+  }
+
+  if (Array.isArray(display?.highlights)) {
+    for (const h of display.highlights) {
+      if (h && /invoice|order|ticket|ref/i.test(String(h.label || ''))) {
+        const hit = cleanCandidate(h.value);
+        if (hit) return hit;
+      }
+    }
+  }
+
+  return undefined;
 }
 
 export function parseActionsList(actionsJson: string | null | undefined): DynamicPushAction[] {

@@ -347,4 +347,18 @@
     <string name="intent_unverify_dialog_title">Mark payment as unverified?</string>
     <string name="intent_unverify_dialog_body">Reverses verification for %1$s (%2$s), releases wallet &amp; TrxID lock, and marks the connected store order unverified.</string>
     <string name="intent_unverify_reason_placeholder">e.g. Mistakenly verified — wrong TrxID</string>
+
+    <!-- Feed Date & Sort Filter Bar -->
+    <string name="feed_filter_all">All</string>
+    <string name="feed_filter_today">Today</string>
+    <string name="feed_filter_last_7_days">7 Days</string>
+    <string name="feed_filter_custom">Custom</string>
+    <string name="feed_sort_newest">Recent</string>
+    <string name="feed_sort_oldest">Oldest</string>
+    <string name="feed_filter_reset">Reset</string>
+    <string name="feed_filter_summary_showing">Showing %1$d of %2$d</string>
+    <string name="feed_filter_date_picker_title">Select date range</string>
+    <string name="feed_filter_date_picker_apply">Apply</string>
+    <string name="feed_filter_empty_title">No entries match this date filter</string>
+    <string name="feed_filter_empty_desc">Try another date range or reset filters to view all %1$d items.</string>
 </resources>

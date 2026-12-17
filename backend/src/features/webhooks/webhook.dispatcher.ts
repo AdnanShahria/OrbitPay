@@ -46,6 +46,7 @@ export interface DynamicPushPayload {
   event: string;
   paymentIntentId?: string;
   externalRefId: string;
+  referenceValue?: string;
   appName: string;
   appDomain?: string;
   category?: string;
@@ -596,9 +597,21 @@ export async function sendDynamicPushToMerchantDevices(
   merchant: MerchantRecord,
   payload: DynamicPushPayload
 ): Promise<DetailedPushResult> {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-r\d+)?$/i;
+  const readableRef =
+    payload.referenceValue && !uuidRegex.test(payload.referenceValue.trim())
+      ? payload.referenceValue.trim()
+      : !uuidRegex.test(payload.externalRefId.trim())
+        ? payload.externalRefId.trim()
+        : undefined;
+
   const pushTitle = `${payload.appName}: ${payload.title}`;
   const bodyParts = [payload.amountFormatted];
   if (payload.provider) bodyParts.push(payload.provider);
+  if (readableRef && !(payload.subtitle || '').toLowerCase().includes(readableRef.toLowerCase())) {
+    const labelPrefix = payload.referenceLabel ? `${payload.referenceLabel} ` : '#';
+    bodyParts.push(`${labelPrefix}${readableRef}`);
+  }
   if (payload.subtitle) bodyParts.push(payload.subtitle);
   const pushBody = bodyParts.join(' • ');
 
@@ -607,6 +620,7 @@ export async function sendDynamicPushToMerchantDevices(
     event: payload.event,
     ...(payload.paymentIntentId ? { paymentIntentId: payload.paymentIntentId } : {}),
     externalRefId: payload.externalRefId,
+    ...(readableRef ? { referenceValue: readableRef } : {}),
     appName: payload.appName,
     ...(payload.appDomain ? { appDomain: payload.appDomain } : {}),
     ...(payload.category ? { category: payload.category } : {}),

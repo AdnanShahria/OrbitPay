@@ -109,6 +109,7 @@ object DynamicPushDispatcher {
         val referenceLabel = data["referenceLabel"]?.trim().orEmpty()
         val payloadTitle = data["title"]?.trim()?.takeIf { it.isNotBlank() }
         val subtitle = data["subtitle"]?.trim().orEmpty()
+        val displayRef = resolveReadableRef(externalRefId, subtitle, data)
         val amountFormatted = data["amountFormatted"]?.trim().orEmpty()
         val provider = data["provider"]?.trim().orEmpty()
         val paymentStatus = data["paymentStatus"]?.trim()?.uppercase().orEmpty()
@@ -162,7 +163,7 @@ object DynamicPushDispatcher {
             fallbackTitle = title,
             effectiveEvent = effectiveEvent,
             provider = provider,
-            externalRefId = externalRefId,
+            externalRefId = displayRef,
             data = data
         )
         val resolvedBody = buildDynamicBody(
@@ -170,7 +171,7 @@ object DynamicPushDispatcher {
             amountFormatted = amountFormatted,
             provider = provider,
             referenceLabel = referenceLabel,
-            externalRefId = externalRefId,
+            externalRefId = displayRef,
             subtitle = subtitle,
             trxId = trxId,
             fallbackBody = body,
@@ -389,7 +390,7 @@ object DynamicPushDispatcher {
         }
         if (resolvedAmount.isNotBlank()) parts.add(resolvedAmount)
         if (provider.isNotBlank()) parts.add(provider)
-        if (externalRefId.isNotBlank()) {
+        if (externalRefId.isNotBlank() && !subtitle.contains(externalRefId, ignoreCase = true)) {
             val labelPrefix = referenceLabel.takeIf { it.isNotBlank() }?.let { "$it " } ?: "#"
             parts.add("$labelPrefix$externalRefId")
         }
@@ -405,6 +406,37 @@ object DynamicPushDispatcher {
         val customerName = data["customerName"]?.trim().orEmpty()
         return if (customerName.isNotBlank()) customerName else appContext.getString(R.string.core_notif_order_tap_review)
     }
+
+    private fun resolveReadableRef(
+        externalRefId: String,
+        subtitle: String,
+        data: Map<String, String>
+    ): String {
+        val candidates = listOfNotNull(
+            data["referenceValue"],
+            data["invoiceId"],
+            data["orderNumber"],
+            data["orderNo"],
+            data["invoiceNo"],
+            data["receiptNo"]
+        ).map { it.trim() }
+            .firstOrNull { it.isNotBlank() && !UUID_LIKE_REF_REGEX.matches(it) }
+
+        if (!candidates.isNullOrBlank()) {
+            return candidates
+        }
+        if (externalRefId.isNotBlank() && !UUID_LIKE_REF_REGEX.matches(externalRefId)) {
+            return externalRefId
+        }
+        if (subtitle.isBlank() && externalRefId.isNotBlank()) {
+            return externalRefId.take(8).uppercase()
+        }
+        return ""
+    }
+
+    private val UUID_LIKE_REF_REGEX = Regex(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:-r\\d+)?$"
+    )
 
     private fun isDuplicateRecentEvent(key: String): Boolean {
         val now = System.currentTimeMillis()

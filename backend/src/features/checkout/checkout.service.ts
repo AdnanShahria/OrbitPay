@@ -46,6 +46,7 @@ import {
   maskCheckoutDeviceStatus,
   parseActionsList,
   parseDisplayMetadata,
+  resolveDisplayReferenceValue,
   syncVerifiedOrderAndSession,
   type DeviceStatusSnapshot,
 } from '../payments/verification.engine';
@@ -977,6 +978,7 @@ async function escalatePaymentToManualReview(
         event: 'payment.escalated_manual',
         paymentIntentId: updatedIntent.id,
         externalRefId: updatedIntent.externalRefId,
+        referenceValue: resolveDisplayReferenceValue(display, updatedIntent.metadataJson),
         appName: display.appName || dispatchCtx.effective.appName,
         appDomain: display.appDomain,
         category: display.category || updatedIntent.vertical,
@@ -1297,20 +1299,76 @@ export async function verifyCheckoutPayment(
     ]);
   }
 
-  // Global cross-mode TrxID single-use check
-  const consumedRows = await db
-    .select()
-    .from(consumedTrxIds)
-    .where(
-      and(
-        eq(consumedTrxIds.merchantId, merchant.id),
-        eq(consumedTrxIds.trxId, submittedTrxId)
+  // Global cross-mode TrxID single-use & active-submission check
+  const [consumedRows, activeDuplicateIntents, activeDuplicateQueue] = await Promise.all([
+    db
+      .select()
+      .from(consumedTrxIds)
+      .where(
+        and(
+          eq(consumedTrxIds.merchantId, merchant.id),
+          eq(consumedTrxIds.trxId, submittedTrxId)
+        )
       )
-    )
-    .limit(1);
+      .limit(1),
+    db
+      .select({
+        id: paymentIntents.id,
+        externalRefId: paymentIntents.externalRefId,
+        status: paymentIntents.status,
+      })
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, merchant.id),
+          eq(paymentIntents.trxId, submittedTrxId),
+          inArray(paymentIntents.status, ['VERIFIED', 'WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'])
+        )
+      )
+      .limit(5),
+    db
+      .select({
+        id: verificationQueue.id,
+        paymentIntentId: verificationQueue.paymentIntentId,
+        externalOrderId: verificationQueue.externalOrderId,
+        status: verificationQueue.status,
+      })
+      .from(verificationQueue)
+      .where(
+        and(
+          eq(verificationQueue.merchantId, merchant.id),
+          eq(verificationQueue.submittedTrxId, submittedTrxId),
+          inArray(verificationQueue.status, [
+            'WAITING_FOR_SMS',
+            'MANUAL_REVIEW_REQUIRED',
+            'MATCHED',
+            'MANUALLY_APPROVED',
+          ])
+        )
+      )
+      .limit(5),
+  ]);
 
   if (consumedRows[0] && consumedRows[0].paymentIntentId !== intent.id) {
     throw new ConflictError(`Transaction ID '${submittedTrxId}' has already been consumed`);
+  }
+
+  const conflictingIntent = activeDuplicateIntents.find(
+    (row) => row.id !== intent.id && row.externalRefId !== payload.orderId
+  );
+  if (conflictingIntent) {
+    throw new ConflictError(
+      `Transaction ID '${submittedTrxId}' has already been submitted or verified for another order`
+    );
+  }
+
+  const conflictingQueue = activeDuplicateQueue.find(
+    (row) => row.paymentIntentId !== intent.id && row.externalOrderId !== payload.orderId
+  );
+  if (conflictingQueue) {
+    throw new ConflictError(
+      `Transaction ID '${submittedTrxId}' is already pending or verified for another order`
+    );
   }
 
   // Enforce ALWAYS_REQUIRED receipt policy
@@ -1325,6 +1383,27 @@ export async function verifyCheckoutPayment(
 
   // PURE_MANUAL Mode: route directly to MANUAL_REVIEW_REQUIRED
   if (verificationMode === 'PURE_MANUAL') {
+    if (
+      intent.status === 'MANUAL_REVIEW_REQUIRED' &&
+      intent.trxId === submittedTrxId
+    ) {
+      return {
+        status: 'MANUAL_REVIEW_REQUIRED',
+        paymentIntentId: intent.id,
+        trxId: submittedTrxId,
+        amount: intent.paidAmount ?? submittedAmount,
+        baseAmount: effectiveBaseAmount,
+        uniqueAmount: effectiveUniqueAmount,
+        paidAmount: intent.paidAmount ?? submittedAmount,
+        provider: intent.provider ?? payload.provider,
+        customerEmail: realCustomerEmail,
+        escalationReason: intent.escalationReason ?? 'PURE_MANUAL_MODE',
+        deviceOnline: true,
+        receiptPolicy: merchant.receiptPolicy,
+        stateVersion: intent.stateVersion,
+        message: 'Payment proof is already queued for manual store verification.',
+      };
+    }
     return escalatePaymentToManualReview(db, env, merchant, {
       intent,
       activeSession,
@@ -1544,6 +1623,7 @@ export async function verifyCheckoutPayment(
           event: 'payment.verified',
           paymentIntentId: intent.id,
           externalRefId: payload.orderId,
+          referenceValue: resolveDisplayReferenceValue(display, intent.metadataJson),
           appName: display.appName || dispatchCtx.effective.appName,
           appDomain: display.appDomain,
           category: display.category || intent.vertical,
@@ -1786,6 +1866,7 @@ export async function verifyCheckoutPayment(
         event: 'payment.submitted',
         paymentIntentId: updatedIntent.id,
         externalRefId: payload.orderId,
+        referenceValue: resolveDisplayReferenceValue(display, updatedIntent.metadataJson),
         appName: display.appName || dispatchCtx.effective.appName,
         appDomain: display.appDomain,
         category: display.category || updatedIntent.vertical,

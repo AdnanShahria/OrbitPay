@@ -58,6 +58,7 @@ import {
   maskCheckoutDeviceStatus,
   parseActionsList,
   parseDisplayMetadata,
+  resolveDisplayReferenceValue,
   syncVerifiedOrderAndSession,
   type DeviceStatusSnapshot,
 } from './verification.engine';
@@ -1101,6 +1102,7 @@ export async function resolvePaymentIntent(
           event: 'payment.verified',
           paymentIntentId: updatedIntent.id,
           externalRefId: updatedIntent.externalRefId,
+          referenceValue: resolveDisplayReferenceValue(display, updatedIntent.metadataJson),
           appName: display.appName || dispatchCtx.effective.appName,
           appDomain: display.appDomain,
           category: display.category || updatedIntent.vertical,

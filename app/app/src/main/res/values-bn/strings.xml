@@ -347,4 +347,18 @@
     <string name="intent_unverify_dialog_title">পেমেন্ট অযাচাইকৃত হিসেবে চিহ্নিত করবেন?</string>
     <string name="intent_unverify_dialog_body">%1$s (%2$s)-এর যাচাইকরণ বাতিল করে ওয়ালেট ও TrxID লক মুক্ত করবে এবং সংযুক্ত স্টোর অর্ডার অযাচাইকৃত করবে।</string>
     <string name="intent_unverify_reason_placeholder">যেমন: ভুলবশত যাচাইকৃত — ভুল TrxID</string>
+
+    <!-- Feed Date & Sort Filter Bar -->
+    <string name="feed_filter_all">সব</string>
+    <string name="feed_filter_today">আজ</string>
+    <string name="feed_filter_last_7_days">৭ দিন</string>
+    <string name="feed_filter_custom">কাস্টম</string>
+    <string name="feed_sort_newest">সাম্প্রতিক</string>
+    <string name="feed_sort_oldest">পুরাতন</string>
+    <string name="feed_filter_reset">রিসেট</string>
+    <string name="feed_filter_summary_showing">%2$dটির মধ্যে %1$dটি দেখাচ্ছে</string>
+    <string name="feed_filter_date_picker_title">তারিখের সীমা নির্বাচন করুন</string>
+    <string name="feed_filter_date_picker_apply">প্রয়োগ করুন</string>
+    <string name="feed_filter_empty_title">এই তারিখে কোনো এন্ট্রি নেই</string>
+    <string name="feed_filter_empty_desc">সব %1$dটি আইটেম দেখতে অন্য তারিখ বেছে নিন বা ফিল্টার রিসেট করুন।</string>
 </resources>

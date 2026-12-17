@@ -95,7 +95,10 @@ private data class DeviceTelemetryBundle(
     val onlineDeviceCount: Int,
     val totalDeviceCount: Int,
     val connectedDevices: List<ConnectedDeviceDto>,
-    val wallets: List<WalletRotationDto>
+    val wallets: List<WalletRotationDto>,
+    val serverTotalVerifiedVolume: Double? = null,
+    val serverVerifiedCount: Int? = null,
+    val serverUnclaimedCount: Int? = null
 )
 
 private data class MerchantModulesBundle(
@@ -175,6 +178,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _totalDeviceCount = MutableStateFlow(0)
     private val _connectedDevices = MutableStateFlow<List<ConnectedDeviceDto>>(emptyList())
     private val _wallets = MutableStateFlow<List<WalletRotationDto>>(emptyList())
+    private val _serverTotalVerifiedVolume = MutableStateFlow<Double?>(null)
+    private val _serverVerifiedCount = MutableStateFlow<Int?>(null)
+    private val _serverUnclaimedCount = MutableStateFlow<Int?>(null)
     private val _walletSummary = MutableStateFlow(WalletsOverviewSummaryDto())
     private val _isWalletsLoading = MutableStateFlow(false)
     private val _isWalletMutating = MutableStateFlow(false)
@@ -262,12 +268,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private val deviceTelemetryBundleFlow = combine(
-        _onlineDeviceCount,
-        _totalDeviceCount,
-        _connectedDevices,
-        _wallets
-    ) { onlineCount, totalCount, devices, wallets ->
-        DeviceTelemetryBundle(onlineCount, totalCount, devices, wallets)
+        combine(_onlineDeviceCount, _totalDeviceCount, _connectedDevices, _wallets) { onlineCount, totalCount, devices, wallets ->
+            DeviceTelemetryBundle(onlineCount, totalCount, devices, wallets)
+        },
+        combine(_serverTotalVerifiedVolume, _serverVerifiedCount, _serverUnclaimedCount, ::Triple)
+    ) { base, (serverVol, serverVerifiedCnt, serverUnclaimedCnt) ->
+        base.copy(
+            serverTotalVerifiedVolume = serverVol,
+            serverVerifiedCount = serverVerifiedCnt,
+            serverUnclaimedCount = serverUnclaimedCnt
+        )
     }
 
     private val merchantModulesBundleFlow = combine(
@@ -305,9 +315,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isOnline = core.isOnline,
             isSyncing = core.isSyncing,
             isDarkTheme = core.isDarkTheme,
-            totalVerifiedVolume = stats.totalVerifiedVolume,
-            verifiedCount = stats.verifiedCount,
-            unclaimedCount = stats.unclaimedCount,
+            totalVerifiedVolume = telemetry.serverTotalVerifiedVolume ?: stats.totalVerifiedVolume,
+            verifiedCount = telemetry.serverVerifiedCount ?: stats.verifiedCount,
+            unclaimedCount = telemetry.serverUnclaimedCount ?: stats.unclaimedCount,
             pendingUploadCount = stats.pendingCount,
             transactions = transactions,
             orders = ordersBundle.orders,
@@ -521,6 +531,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _totalDeviceCount.value = 0
         _connectedDevices.value = emptyList()
         _wallets.value = emptyList()
+        _serverTotalVerifiedVolume.value = null
+        _serverVerifiedCount.value = null
+        _serverUnclaimedCount.value = null
         _walletSummary.value = WalletsOverviewSummaryDto()
         _paymentLinks.value = emptyList()
         _projects.value = emptyList()
@@ -552,6 +565,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _totalDeviceCount.value = 0
         _connectedDevices.value = emptyList()
         _wallets.value = emptyList()
+        _serverTotalVerifiedVolume.value = null
+        _serverVerifiedCount.value = null
+        _serverUnclaimedCount.value = null
         _walletSummary.value = WalletsOverviewSummaryDto()
         _paymentLinks.value = emptyList()
         _projects.value = emptyList()
@@ -642,6 +658,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackMessage.value = "Payment $ref $verb"
                 refreshPaymentIntents()
                 refreshOrders()
+                refreshStatsFromServer(force = true)
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
@@ -839,6 +856,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _totalDeviceCount.value = stats.totalDeviceCount
                             _connectedDevices.value = stats.devices
                             _wallets.value = stats.wallets
+                            _serverTotalVerifiedVolume.value = stats.totalVerifiedVolume
+                            _serverVerifiedCount.value = stats.verifiedCount
+                            _serverUnclaimedCount.value = stats.unclaimedCount
                             Log.d(TAG, "Backend stats refreshed: verified=${stats.verifiedCount}, vol=${stats.totalVerifiedVolume}")
                         }.onFailure { err ->
                             if (err is UnauthorizedException) {
@@ -899,6 +919,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _totalDeviceCount.value = stats.totalDeviceCount
                 _connectedDevices.value = stats.devices
                 _wallets.value = stats.wallets
+                _serverTotalVerifiedVolume.value = stats.totalVerifiedVolume
+                _serverVerifiedCount.value = stats.verifiedCount
+                _serverUnclaimedCount.value = stats.unclaimedCount
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)

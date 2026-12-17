@@ -13,7 +13,11 @@ import {
   verificationQueue,
   type MerchantRecord,
 } from '../db/schema';
-import { parseActionsList, parseDisplayMetadata } from '../features/payments/verification.engine';
+import {
+  parseActionsList,
+  parseDisplayMetadata,
+  resolveDisplayReferenceValue,
+} from '../features/payments/verification.engine';
 import { resolveProjectDispatchContext } from '../features/projects/projects.service';
 import { emitMerchantRealtimeEvent } from '../features/realtime/realtime.service';
 import {
@@ -214,6 +218,7 @@ async function escalateExpiredGraceIntents(db: AppDb, env: Env, now: Date): Prom
           event: 'payment.escalated_manual',
           paymentIntentId: updated.id,
           externalRefId: updated.externalRefId,
+          referenceValue: resolveDisplayReferenceValue(display, updated.metadataJson),
           appName: display.appName || dispatchCtx.effective.appName,
           appDomain: display.appDomain,
           category: display.category || updated.vertical,

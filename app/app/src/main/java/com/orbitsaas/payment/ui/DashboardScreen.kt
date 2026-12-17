@@ -85,12 +85,17 @@ import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
 import com.orbitsaas.payment.data.remote.WalletRotationDto
 import com.orbitsaas.payment.ui.components.ApproveIntentDialog
+import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
+import com.orbitsaas.payment.ui.components.FeedFilterState
+import com.orbitsaas.payment.ui.components.FilteredEmptyFeedCard
 import com.orbitsaas.payment.ui.components.MediumTagChip
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.PaymentIntentCard
 import com.orbitsaas.payment.ui.components.ProjectTagChip
 import com.orbitsaas.payment.ui.components.ProviderDot
 import com.orbitsaas.payment.ui.components.RejectIntentDialog
+import com.orbitsaas.payment.ui.components.TriggerTimeBadge
+import com.orbitsaas.payment.ui.components.filterAndSortFeedItems
 import com.orbitsaas.payment.ui.components.formatBusinessIntentTitle
 import com.orbitsaas.payment.ui.components.formatBusinessOrderHeadline
 import com.orbitsaas.payment.ui.components.formatBusinessOrderSubRef
@@ -101,6 +106,7 @@ import com.orbitsaas.payment.ui.components.isDeliveryOrder
 import com.orbitsaas.payment.ui.components.isPaymentLinkOrder
 import com.orbitsaas.payment.ui.components.parseIsoEpochMs
 import com.orbitsaas.payment.ui.components.providerDisplayName
+import com.orbitsaas.payment.ui.components.rememberFeedFilterState
 import com.orbitsaas.payment.ui.components.resolvePaymentMediumLabel
 import com.orbitsaas.payment.ui.components.resolvePaymentProjectLabel
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
@@ -133,6 +139,16 @@ fun DashboardScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedFeedTab by rememberSaveable { mutableIntStateOf(0) }
+    val (feedFilter, setFeedFilter) = rememberFeedFilterState()
+    val filteredIntents = remember(state.paymentIntents, feedFilter) {
+        filterAndSortFeedItems(state.paymentIntents, feedFilter) { parseIsoEpochMs(it.createdAt) }
+    }
+    val filteredOrders = remember(state.orders, feedFilter) {
+        filterAndSortFeedItems(state.orders, feedFilter) { parseIsoEpochMs(it.createdAt) }
+    }
+    val filteredTransactions = remember(state.transactions, feedFilter) {
+        filterAndSortFeedItems(state.transactions, feedFilter) { it.receivedAt }
+    }
     var pendingApproveIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
     var pendingRejectIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
 
@@ -352,6 +368,21 @@ fun DashboardScreen(
                 )
             }
 
+            // 2.5 Date & Sort Filter Bar
+            item {
+                val (activeTotalCount, activeFilteredCount) = when (selectedFeedTab) {
+                    0 -> state.paymentIntents.size to filteredIntents.size
+                    1 -> state.orders.size to filteredOrders.size
+                    else -> state.transactions.size to filteredTransactions.size
+                }
+                FeedDateSortFilterBar(
+                    filterState = feedFilter,
+                    totalCount = activeTotalCount,
+                    filteredCount = activeFilteredCount,
+                    onFilterChange = setFeedFilter
+                )
+            }
+
             // 3. Compact, Scannable Feed Rows
             when (selectedFeedTab) {
                 0 -> {
@@ -359,8 +390,15 @@ fun DashboardScreen(
                         item { IntentsLoadingCard() }
                     } else if (state.paymentIntents.isEmpty()) {
                         item { EmptyIntentsStateCard(onRefresh = onRefreshIntents) }
+                    } else if (filteredIntents.isEmpty()) {
+                        item {
+                            FilteredEmptyFeedCard(
+                                totalCount = state.paymentIntents.size,
+                                onResetFilter = { setFeedFilter(FeedFilterState()) }
+                            )
+                        }
                     } else {
-                        items(state.paymentIntents, key = { it.id }) { intent ->
+                        items(filteredIntents, key = { it.id }) { intent ->
                             val isFocused = state.focusedPaymentIntentId != null &&
                                 (intent.id == state.focusedPaymentIntentId ||
                                     intent.externalRefId == state.focusedPaymentIntentId)
@@ -382,8 +420,15 @@ fun DashboardScreen(
                         item { OrdersLoadingCard() }
                     } else if (state.orders.isEmpty()) {
                         item { EmptyOrdersStateCard(onRefresh = onRefreshOrders) }
+                    } else if (filteredOrders.isEmpty()) {
+                        item {
+                            FilteredEmptyFeedCard(
+                                totalCount = state.orders.size,
+                                onResetFilter = { setFeedFilter(FeedFilterState()) }
+                            )
+                        }
                     } else {
-                        items(state.orders, key = { it.externalOrderId }) { order ->
+                        items(filteredOrders, key = { it.externalOrderId }) { order ->
                             CompactOrderRow(
                                 order = order,
                                 onClick = { inspectedOrder = order }
@@ -395,8 +440,15 @@ fun DashboardScreen(
                 else -> {
                     if (state.transactions.isEmpty()) {
                         item { EmptyStateCard() }
+                    } else if (filteredTransactions.isEmpty()) {
+                        item {
+                            FilteredEmptyFeedCard(
+                                totalCount = state.transactions.size,
+                                onResetFilter = { setFeedFilter(FeedFilterState()) }
+                            )
+                        }
                     } else {
-                        items(state.transactions, key = { it.id }) { sms ->
+                        items(filteredTransactions, key = { it.id }) { sms ->
                             CompactSmsRow(
                                 sms = sms,
                                 onClick = { inspectedSms = sms }
@@ -1012,6 +1064,7 @@ private fun CompactPaymentIntentRow(
         }
     }
 
+    val triggerEpochMs = remember(intent.createdAt) { parseIsoEpochMs(intent.createdAt) }
     val subtitleParts = buildList {
         intent.provider?.takeIf { it.isNotBlank() }?.let { add(providerDisplayName(it)) }
         intent.trxId?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -1020,7 +1073,10 @@ private fun CompactPaymentIntentRow(
             cleanedDisplaySubtitle?.let { add(it) }
                 ?: displayApp?.takeIf { !it.equals(displayTitle, ignoreCase = true) }?.let { add(it) }
         }
-        parseIsoEpochMs(intent.createdAt)?.let { add(formatShortTimestamp(it)) }
+        if (triggerEpochMs == null) {
+            // Fallback only if epoch parsing failed
+            intent.createdAt?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
     }
 
     Surface(
@@ -1038,13 +1094,22 @@ private fun CompactPaymentIntentRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ProjectTagChip(projectName = displayApp)
-                MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                FlowRow(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ProjectTagChip(projectName = displayApp)
+                    MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                }
+                TriggerTimeBadge(epochMs = triggerEpochMs)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1119,8 +1184,9 @@ private fun CompactOrderRow(
     val normalizedOrderStatus = order.orderStatus.uppercase(Locale.US)
     val headline = remember(order) { formatBusinessOrderHeadline(context, order) }
     val subRef = remember(order) { formatBusinessOrderSubRef(context, order) }
-    val shortPlacedTime = remember(order.createdAt) {
-        parseIsoEpochMs(order.createdAt)?.let { formatShortTimestamp(it) }
+    val triggerEpochMs = remember(order.createdAt) { parseIsoEpochMs(order.createdAt) }
+    val shortPlacedTime = remember(triggerEpochMs) {
+        triggerEpochMs?.let { formatShortTimestamp(it) }
     }
 
     val methodLabel = when (normalizedMethod) {
@@ -1153,7 +1219,7 @@ private fun CompactOrderRow(
         subRef,
         order.customerPhone?.takeIf { it.isNotBlank() },
         order.itemsSummary?.takeIf { it.isNotBlank() },
-        shortPlacedTime
+        if (triggerEpochMs == null) shortPlacedTime else null
     ).take(2).joinToString(" · ").ifBlank { methodLabel }
 
     Surface(
@@ -1171,19 +1237,29 @@ private fun CompactOrderRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!order.projectName.isNullOrBlank() || isPaymentLinkOrder(order)) {
+            if (!order.projectName.isNullOrBlank() || isPaymentLinkOrder(order) || triggerEpochMs != null) {
                 val isLink = isPaymentLinkOrder(order)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                        ProjectTagChip(projectName = proj)
+                    FlowRow(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
+                            ProjectTagChip(projectName = proj)
+                        }
+                        MediumTagChip(
+                            label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
+                            icon = if (isLink) Icons.Default.Link else Icons.Default.LocalShipping
+                        )
                     }
-                    MediumTagChip(
-                        label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
-                        icon = if (isLink) Icons.Default.Link else Icons.Default.LocalShipping
-                    )
+                    TriggerTimeBadge(epochMs = triggerEpochMs)
                 }
             }
             Row(

@@ -1,4 +1,4 @@
-import { eq, and, desc, sql, gte, inArray, isNotNull, or } from 'drizzle-orm';
+import { eq, and, desc, sql, gte, inArray, isNull, isNotNull, or } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { AppDb } from '../../db/client';
 import {
@@ -29,6 +29,7 @@ import {
   executeAtomicVerificationCas,
   parseActionsList,
   parseDisplayMetadata,
+  resolveDisplayReferenceValue,
   syncVerifiedOrderAndSession,
 } from '../payments/verification.engine';
 import {
@@ -478,6 +479,7 @@ export async function ingestDeviceSmsBatch(
             event: 'payment.escalated_manual',
             paymentIntentId: intent?.id,
             externalRefId: pendingQueueRecord.externalOrderId,
+            referenceValue: resolveDisplayReferenceValue(display, intent?.metadataJson),
             appName: display.appName || dispatchCtx.effective.appName,
             appDomain: display.appDomain,
             category: display.category || intent?.vertical,
@@ -619,6 +621,7 @@ export async function ingestDeviceSmsBatch(
             event: 'payment.verified',
             paymentIntentId: intent?.id,
             externalRefId: pendingQueueRecord.externalOrderId,
+            referenceValue: resolveDisplayReferenceValue(display, intent?.metadataJson),
             appName: display.appName || dispatchCtx.effective.appName,
             appDomain: display.appDomain,
             category: display.category || intent?.vertical,
@@ -728,44 +731,71 @@ export async function getDeviceStats(
 
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const startOfMonthEpochSec = Math.floor(startOfMonth.getTime() / 1000);
 
-  const [recentTransactions, volumeResult, pendingQueueResult, onlineStatus, walletsOverview] =
-    await Promise.all([
-      db
-        .select()
-        .from(smsLedger)
-        .where(eq(smsLedger.merchantId, merchantId))
-        .orderBy(desc(smsLedger.smsReceivedAt))
-        .limit(50),
-      db
-        .select({
-          sumAmount: sql<number>`COALESCE(SUM(${smsLedger.amount}), 0)`,
-          verifiedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') THEN 1 END), 0)`,
-          unclaimedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} = 'UNCLAIMED' THEN 1 END), 0)`,
-        })
-        .from(smsLedger)
-        .where(
-          and(
-            eq(smsLedger.merchantId, merchantId),
-            sql`${smsLedger.smsReceivedAt} >= ${Math.floor(startOfMonth.getTime() / 1000)}`
-          )
-        ),
-      db
-        .select({
-          count: sql<number>`COALESCE(COUNT(*), 0)`,
-        })
-        .from(verificationQueue)
-        .where(
-          and(
-            eq(verificationQueue.merchantId, merchantId),
-            inArray(verificationQueue.status, ['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'])
-          )
-        ),
-      merchant
-        ? computeDeviceOnlineStatus(db, env, merchant)
-        : Promise.resolve({ online: false, lastSeenAt: null, activeSockets: 0 }),
-      getWalletsOverview(db, merchantId, env),
-    ]);
+  const [
+    recentTransactions,
+    smsVolumeResult,
+    verifiedIntentsResult,
+    pendingQueueResult,
+    onlineStatus,
+    walletsOverview,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(smsLedger)
+      .where(eq(smsLedger.merchantId, merchantId))
+      .orderBy(desc(smsLedger.smsReceivedAt))
+      .limit(50),
+    db
+      .select({
+        standaloneSumAmount: sql<number>`COALESCE(SUM(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL THEN ${smsLedger.amount} ELSE 0 END), 0)`,
+        standaloneVerifiedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL THEN 1 END), 0)`,
+        unclaimedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} = 'UNCLAIMED' THEN 1 END), 0)`,
+      })
+      .from(smsLedger)
+      .where(
+        and(
+          eq(smsLedger.merchantId, merchantId),
+          sql`${smsLedger.smsReceivedAt} >= ${startOfMonthEpochSec}`
+        )
+      ),
+    db
+      .select({
+        sumAmount: sql<number>`COALESCE(SUM(COALESCE(${paymentIntents.paidAmount}, ${paymentIntents.uniqueAmount}, ${paymentIntents.baseAmount})), 0)`,
+        verifiedCount: sql<number>`COALESCE(COUNT(*), 0)`,
+      })
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, merchantId),
+          eq(paymentIntents.status, 'VERIFIED'),
+          sql`COALESCE(${paymentIntents.verifiedAt}, ${paymentIntents.resolvedAt}, ${paymentIntents.updatedAt}) >= ${startOfMonthEpochSec}`
+        )
+      ),
+    db
+      .select({
+        count: sql<number>`COALESCE(COUNT(*), 0)`,
+      })
+      .from(verificationQueue)
+      .where(
+        and(
+          eq(verificationQueue.merchantId, merchantId),
+          inArray(verificationQueue.status, ['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'])
+        )
+      ),
+    merchant
+      ? computeDeviceOnlineStatus(db, env, merchant)
+      : Promise.resolve({ online: false, lastSeenAt: null, activeSockets: 0 }),
+    getWalletsOverview(db, merchantId, env),
+  ]);
+
+  const totalVerifiedVolume =
+    Number(verifiedIntentsResult[0]?.sumAmount || 0) +
+    Number(smsVolumeResult[0]?.standaloneSumAmount || 0);
+  const verifiedCount =
+    Number(verifiedIntentsResult[0]?.verifiedCount || 0) +
+    Number(smsVolumeResult[0]?.standaloneVerifiedCount || 0);
 
   return {
     merchantId,
@@ -775,9 +805,9 @@ export async function getDeviceStats(
     activeSockets: onlineStatus.activeSockets,
     onlineDeviceCount: walletsOverview.summary.onlineDeviceCount,
     totalDeviceCount: walletsOverview.summary.totalDeviceCount,
-    totalVerifiedVolume: Number(volumeResult[0]?.sumAmount || 0),
-    verifiedCount: Number(volumeResult[0]?.verifiedCount || 0),
-    unclaimedCount: Number(volumeResult[0]?.unclaimedCount || 0),
+    totalVerifiedVolume,
+    verifiedCount,
+    unclaimedCount: Number(smsVolumeResult[0]?.unclaimedCount || 0),
     pendingQueueCount: Number(pendingQueueResult[0]?.count || 0),
     recentTransactions,
     devices: walletsOverview.devices,

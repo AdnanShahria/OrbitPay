@@ -63,11 +63,16 @@ import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.ui.EmptyOrdersStateCard
 import com.orbitsaas.payment.ui.OrdersLoadingCard
+import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
+import com.orbitsaas.payment.ui.components.FeedFilterState
+import com.orbitsaas.payment.ui.components.FilteredEmptyFeedCard
 import com.orbitsaas.payment.ui.components.MediumTagChip
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.ProjectTagChip
 import com.orbitsaas.payment.ui.components.SegmentedPillTabs
 import com.orbitsaas.payment.ui.components.StatusPill
+import com.orbitsaas.payment.ui.components.TriggerTimeBadge
+import com.orbitsaas.payment.ui.components.filterAndSortFeedItems
 import com.orbitsaas.payment.ui.components.formatBdtAmount
 import com.orbitsaas.payment.ui.components.formatBusinessOrderHeadline
 import com.orbitsaas.payment.ui.components.formatBusinessOrderSubRef
@@ -75,6 +80,7 @@ import com.orbitsaas.payment.ui.components.formatShortTimestamp
 import com.orbitsaas.payment.ui.components.isDeliveryOrder
 import com.orbitsaas.payment.ui.components.isPaymentLinkOrder
 import com.orbitsaas.payment.ui.components.parseIsoEpochMs
+import com.orbitsaas.payment.ui.components.rememberFeedFilterState
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusAmberBg
 import com.orbitsaas.payment.ui.theme.StatusGreenBg
@@ -94,6 +100,7 @@ fun OrdersScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var filterTab by rememberSaveable { mutableIntStateOf(0) } // 0 = All, 1 = Needs Action, 2 = COD
+    val (feedFilter, setFeedFilter) = rememberFeedFilterState()
 
     LaunchedEffect(state.feedbackMessage) {
         state.feedbackMessage?.let { msg ->
@@ -112,6 +119,9 @@ fun OrdersScreen(
             2 -> state.orders.filter { it.paymentMethod.equals("COD", ignoreCase = true) }
             else -> state.orders
         }
+    }
+    val dateFilteredOrders = remember(filteredOrders, feedFilter) {
+        filterAndSortFeedItems(filteredOrders, feedFilter) { parseIsoEpochMs(it.createdAt) }
     }
 
     Scaffold(
@@ -189,6 +199,13 @@ fun OrdersScreen(
                 onSelect = { filterTab = it }
             )
 
+            FeedDateSortFilterBar(
+                filterState = feedFilter,
+                totalCount = filteredOrders.size,
+                filteredCount = dateFilteredOrders.size,
+                onFilterChange = setFeedFilter
+            )
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
@@ -198,8 +215,15 @@ fun OrdersScreen(
                     item { OrdersLoadingCard() }
                 } else if (filteredOrders.isEmpty()) {
                     item { EmptyOrdersStateCard(onRefresh = onRefreshOrders) }
+                } else if (dateFilteredOrders.isEmpty()) {
+                    item {
+                        FilteredEmptyFeedCard(
+                            totalCount = filteredOrders.size,
+                            onResetFilter = { setFeedFilter(FeedFilterState()) }
+                        )
+                    }
                 } else {
-                    items(filteredOrders, key = { it.externalOrderId }) { order ->
+                    items(dateFilteredOrders, key = { it.externalOrderId }) { order ->
                         MerchantOrderCard(
                             order = order,
                             isActionInProgress = state.actionInProgressOrderId == order.externalOrderId,
@@ -280,21 +304,31 @@ private fun MerchantOrderCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             val isLink = isPaymentLinkOrder(order)
+            val triggerEpochMs = remember(order.createdAt) { parseIsoEpochMs(order.createdAt) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                    ProjectTagChip(projectName = proj)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
+                        ProjectTagChip(projectName = proj)
+                    }
+                    MediumTagChip(
+                        label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
+                        icon = if (isLink) Icons.Default.Link else Icons.Default.ShoppingBag
+                    )
                 }
-                MediumTagChip(
-                    label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
-                    icon = if (isLink) Icons.Default.Link else Icons.Default.ShoppingBag
-                )
+                TriggerTimeBadge(epochMs = triggerEpochMs)
             }
             HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
             Column(
