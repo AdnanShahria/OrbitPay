@@ -32,11 +32,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -45,13 +48,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.orbitsaas.payment.R
+import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.service.DynamicPushDispatcher
+import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.ui.diagnostics.DiagnosticsScreen
@@ -107,16 +115,29 @@ class MainActivity : AppCompatActivity() {
         handleIncomingNotificationIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        ForegroundPushManager.onAppForegrounded(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        ForegroundPushManager.onAppBackgrounded()
+    }
+
     override fun onResume() {
         super.onResume()
         checkAndStartForegroundService()
         viewModel.refreshAllIfStale(force = false)
         lifecycleScope.launch {
-            AppUpdateManager.checkForUpdates(
-                context = this@MainActivity,
-                userInitiated = false,
-                autoDownload = true
-            )
+            val resumedInstall = AppUpdateManager.resumePendingInstallIfPermitted(this@MainActivity)
+            if (!resumedInstall) {
+                AppUpdateManager.checkForUpdates(
+                    context = this@MainActivity,
+                    userInitiated = false,
+                    autoDownload = true
+                )
+            }
         }
     }
 
@@ -155,11 +176,15 @@ class MainActivity : AppCompatActivity() {
             SilentWatchdogScheduler.scheduleNext(this)
         }
         if (state.isForegroundEnabled && state.merchantId.isNotBlank() && state.deviceKey.isNotBlank()) {
+            ForegroundPushManager.disconnect()
             try {
                 StickyForegroundService.startService(this)
             } catch (e: Exception) {
                 // Background start restriction may apply if app is backgrounded
             }
+        } else {
+            StickyForegroundService.cancelForegroundNotification(this)
+            ForegroundPushManager.onAppForegrounded(this)
         }
     }
 }
@@ -211,6 +236,20 @@ fun OrbitPaymentApp(
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
     val updateState by AppUpdateManager.state.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canInstallPackages by remember {
+        mutableStateOf(AppUpdateManager.canInstallPackages(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstallPackages = AppUpdateManager.canInstallPackages(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val startDestination = remember {
         when {
@@ -585,7 +624,7 @@ fun OrbitPaymentApp(
     if (updateState.shouldShowDialog) {
         AppUpdateDialog(
             state = updateState,
-            canInstallPackages = AppUpdateManager.canInstallPackages(context),
+            canInstallPackages = canInstallPackages,
             onDownloadClick = {
                 appScope.launch {
                     AppUpdateManager.downloadAndVerify(context)
@@ -610,6 +649,7 @@ fun OrbitPaymentApp(
                 }
             },
             onDismiss = {
+                PreferencesManager(context.applicationContext).clearPendingInstall()
                 AppUpdateManager.dismissSoftUpdate()
             }
         )

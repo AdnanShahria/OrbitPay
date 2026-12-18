@@ -17,7 +17,6 @@ import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.local.OrbitDatabase
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.IngestSmsItem
-import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.UnauthorizedException
 import com.orbitsaas.payment.interceptors.InboxScanner
@@ -31,8 +30,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -50,7 +47,6 @@ class StickyForegroundService : Service() {
     private var pollingJob: Job? = null
     private var wsObserverJob: Job? = null
     private var maintenanceJob: Job? = null
-    private val syncMutex = Mutex()
     private val stoppingUnauthorized = AtomicBoolean(false)
     private val explicitStop = AtomicBoolean(false)
     @Volatile
@@ -292,40 +288,13 @@ class StickyForegroundService : Service() {
     }
 
     private suspend fun performIncrementalSync() {
-        if (!preferencesManager.isLoggedIn()) return
-        syncMutex.withLock {
-            if (!preferencesManager.isLoggedIn()) return
-            val since = preferencesManager.lastSyncAt.takeIf { it > 0L }
-            val result = apiClient.syncSince(since)
-            result.onSuccess { syncData ->
-                val db = OrbitDatabase.getDatabase(this@StickyForegroundService)
-                for (event in syncData.verified) {
-                    if (event.trxId.isNotBlank()) {
-                        db.smsDao().markVerifiedByTrxId(
-                            trxId = event.trxId,
-                            externalOrderId = event.externalOrderId
-                        )
-                    }
-                }
-
-                for (order in syncData.orders) {
-                    if (order.externalOrderId.isNotBlank() &&
-                        preferencesManager.markOrderSeen(order.externalOrderId)
-                    ) {
-                        notifyUnseenOrder(order)
-                    }
-                }
-
-                if (syncData.serverTime > 0L) {
-                    preferencesManager.lastSyncAt = syncData.serverTime
-                }
-            }.onFailure { err ->
-                if (err is UnauthorizedException) {
-                    handleUnauthorizedAndStop()
-                } else {
-                    Log.d(TAG, "Incremental sync failed: ${err.message}")
-                }
-            }
+        val result = OrderSyncHelper.performIncrementalSync(
+            context = this@StickyForegroundService,
+            preferencesManager = preferencesManager,
+            apiClient = apiClient
+        )
+        if (result.exceptionOrNull() is UnauthorizedException) {
+            handleUnauthorizedAndStop()
         }
     }
 
@@ -342,46 +311,6 @@ class StickyForegroundService : Service() {
         preferencesManager.clearAuthSession()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-    }
-
-    private fun notifyUnseenOrder(order: MerchantOrderDto) {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val requestCode = ("sync_order_${order.externalOrderId}").hashCode()
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            requestCode,
-            openAppIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val title = getString(
-            R.string.core_notif_new_order_title,
-            order.paymentMethod.uppercase(),
-            order.externalOrderId
-        )
-        val body = getString(
-            R.string.core_notif_new_order_body,
-            String.format("%.0f", order.baseAmount)
-        )
-
-        val notification = NotificationCompat.Builder(this, OrbitApplication.ORBIT_ALERT_CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_orbit)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(requestCode, notification)
-        } catch (se: SecurityException) {
-            Log.w(TAG, "Notification permission missing: ${se.message}")
-        }
     }
 
     private fun acquireWakeLock() {
@@ -518,7 +447,15 @@ class StickyForegroundService : Service() {
             val intent = Intent(context, StickyForegroundService::class.java).apply {
                 action = ACTION_STOP_SERVICE
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
+            cancelForegroundNotification(context)
+        }
+
+        fun cancelForegroundNotification(context: Context) {
+            runCatching {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIFICATION_ID)
+            }
         }
     }
 }

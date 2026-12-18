@@ -24,7 +24,11 @@ class PackageReplacedReceiver : BroadcastReceiver() {
         PendingPaymentsWidgetProvider.updateAllWidgets(appContext)
 
         val prefs = runCatching { PreferencesManager(appContext) }.getOrNull() ?: return
-        if (!prefs.isLoggedIn()) return
+        prefs.clearPendingInstall()
+        if (!prefs.isLoggedIn()) {
+            StickyForegroundService.cancelForegroundNotification(appContext)
+            return
+        }
 
         OrbitApplication.ensurePeriodicSyncWorker(appContext)
         SilentWatchdogScheduler.scheduleNext(appContext)
@@ -37,6 +41,8 @@ class PackageReplacedReceiver : BroadcastReceiver() {
             }.onFailure { err ->
                 Log.w(TAG, "Unable to restart StickyForegroundService after update: ${err.message}")
             }
+        } else {
+            StickyForegroundService.cancelForegroundNotification(appContext)
         }
     }
 

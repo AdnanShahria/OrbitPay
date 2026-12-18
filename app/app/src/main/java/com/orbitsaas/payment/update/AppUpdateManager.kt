@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -82,10 +84,15 @@ object AppUpdateManager {
     private const val TAG = "AppUpdateManager"
     private const val UPDATES_DIR_NAME = "updates"
     private const val MIN_AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
+    private const val PENDING_INSTALL_TTL_MS = 15 * 60 * 1000L
     private const val UPDATE_NOTIFICATION_ID = 77401
 
     private val checkMutex = Mutex()
     private val downloadMutex = Mutex()
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private val downloadClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -401,13 +408,101 @@ object AppUpdateManager {
     }
 
     fun openInstallPermissionSettings(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = PreferencesManager(appContext)
+        _state.value.release?.let { activeRelease ->
+            prefs.pendingInstallVersionCode = activeRelease.versionCode
+            prefs.pendingInstallRequestedAt = System.currentTimeMillis()
+            prefs.pendingInstallReleaseJson = runCatching {
+                json.encodeToString(activeRelease)
+            }.getOrDefault("")
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                data = Uri.parse("package:${context.packageName}")
+                data = Uri.parse("package:${appContext.packageName}")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
         }
+    }
+
+    /**
+     * Automatically resumes APK installation when the user returns from enabling
+     * "Allow from this source", even if Android restarted the app process after granting.
+     */
+    suspend fun resumePendingInstallIfPermitted(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val prefs = PreferencesManager(appContext)
+        val pendingVersion = prefs.pendingInstallVersionCode
+        if (pendingVersion <= 0) return false
+
+        val elapsed = System.currentTimeMillis() - prefs.pendingInstallRequestedAt
+        if (elapsed < 0L || elapsed > PENDING_INSTALL_TTL_MS) {
+            prefs.clearPendingInstall()
+            return false
+        }
+
+        val savedReleaseJson = prefs.pendingInstallReleaseJson
+        val restoredRelease = savedReleaseJson.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { json.decodeFromString<AppReleaseDto>(raw) }.getOrNull()
+        }
+
+        if (!canInstallPackages(appContext)) {
+            if (_state.value.release == null && restoredRelease != null) {
+                restoreCachedReleaseStateIfValid(appContext, restoredRelease)
+            }
+            return false
+        }
+
+        prefs.clearPendingInstall()
+
+        val current = _state.value
+        if (current.release?.versionCode == pendingVersion &&
+            current.status == UpdateStatus.READY_TO_INSTALL
+        ) {
+            return installDownloadedUpdate(appContext)
+        }
+
+        if (restoredRelease != null && restoreCachedReleaseStateIfValid(appContext, restoredRelease)) {
+            return installDownloadedUpdate(appContext)
+        }
+
+        checkForUpdates(
+            context = appContext,
+            userInitiated = false,
+            autoDownload = true,
+            forceCheck = true
+        )
+        return if (_state.value.status == UpdateStatus.READY_TO_INSTALL) {
+            installDownloadedUpdate(appContext)
+        } else {
+            false
+        }
+    }
+
+    private suspend fun restoreCachedReleaseStateIfValid(
+        appContext: Context,
+        release: AppReleaseDto
+    ): Boolean {
+        val existingApk = resolveApkFile(appContext, release.versionCode)
+        val valid = withContext(Dispatchers.IO) {
+            existingApk.exists() &&
+                release.sha256.isNotBlank() &&
+                computeSha256Hex(existingApk).equals(release.sha256, ignoreCase = true)
+        }
+        if (!valid) return false
+
+        _state.value = _state.value.copy(
+            status = UpdateStatus.READY_TO_INSTALL,
+            release = release,
+            forceUpdate = release.mandatory,
+            downloadProgress = 1f,
+            downloadedBytes = existingApk.length(),
+            totalBytes = existingApk.length(),
+            errorMessage = null,
+            dismissedVersionCode = null
+        )
+        return true
     }
 
     suspend fun installDownloadedUpdate(context: Context): Boolean {

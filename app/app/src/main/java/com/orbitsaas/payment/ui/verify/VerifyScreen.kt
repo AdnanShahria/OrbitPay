@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -286,11 +287,14 @@ fun VerifyScreen(
                                 )
                             }
                         } else {
-                            items(filteredReviewIntents, key = { it.id }) { intent ->
+                            itemsIndexed(filteredReviewIntents, key = { _, it -> it.id }) { index, intent ->
                                 PaymentIntentCard(
                                     intent = intent,
                                     serverBaseUrl = state.serverUrl,
                                     fallbackAppName = state.storeName,
+                                    serialNumber = index + 1,
+                                    collapsible = true,
+                                    initiallyExpanded = false,
                                     isActionInProgress = state.actionInProgressIntentId == intent.id,
                                     onApproveClick = { pendingApproveIntent = intent },
                                     onRejectClick = { pendingRejectIntent = intent },
@@ -326,9 +330,10 @@ fun VerifyScreen(
                                 )
                             }
                         } else {
-                            items(filteredUnclaimedItems, key = { it.id }) { sms ->
+                            itemsIndexed(filteredUnclaimedItems, key = { _, it -> it.id }) { index, sms ->
                                 UnclaimedSmsCard(
                                     sms = sms,
+                                    serialNumber = index + 1,
                                     onClick = { viewModel.selectSms(sms) }
                                 )
                             }
@@ -363,9 +368,10 @@ fun VerifyScreen(
                                 )
                             }
                         } else {
-                            items(filteredUnpaidOrders, key = { it.externalOrderId }) { order ->
+                            itemsIndexed(filteredUnpaidOrders, key = { _, it -> it.externalOrderId }) { index, order ->
                                 VerifyOrderActionCard(
                                     order = order,
+                                    serialNumber = index + 1,
                                     isActionInProgress = state.actionInProgressOrderId == order.externalOrderId,
                                     onActionClick = { action ->
                                         viewModel.performOrderAction(order.externalOrderId, action)
@@ -558,6 +564,7 @@ fun VerifyScreen(
 @Composable
 private fun UnclaimedSmsCard(
     sms: LedgerDto,
+    serialNumber: Int? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -590,6 +597,21 @@ private fun UnclaimedSmsCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (serialNumber != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Text(
+                                text = serialNumber.toString(),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     ProviderBadgeChip(provider = sms.provider)
                     Text(
                         text = sms.trxId,
@@ -649,6 +671,7 @@ private fun UnclaimedSmsCard(
 @Composable
 private fun VerifyOrderActionCard(
     order: MerchantOrderDto,
+    serialNumber: Int? = null,
     isActionInProgress: Boolean,
     onActionClick: (String) -> Unit
 ) {
@@ -694,6 +717,21 @@ private fun VerifyOrderActionCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (serialNumber != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Text(
+                                    text = serialNumber.toString(),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                         order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
                             ProjectTagChip(projectName = proj)
                         }

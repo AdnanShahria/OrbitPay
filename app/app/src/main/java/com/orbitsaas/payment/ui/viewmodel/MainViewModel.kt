@@ -34,6 +34,7 @@ import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.service.DynamicPushDispatcher
 import com.orbitsaas.payment.service.FcmTokenRegistrar
+import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.util.SimSlotReader
@@ -477,11 +478,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SilentWatchdogScheduler.scheduleNext(getApplication())
 
                 if (preferences.isForegroundServiceEnabled && preferences.isConfigured()) {
+                    ForegroundPushManager.disconnect()
                     try {
                         StickyForegroundService.startService(getApplication())
                     } catch (e: Exception) {
                         Log.w(TAG, "Unable to start foreground service after login: ${e.message}")
                     }
+                } else {
+                    StickyForegroundService.cancelForegroundNotification(getApplication())
+                    ForegroundPushManager.onAppForegrounded(getApplication())
                 }
 
                 viewModelScope.launch(Dispatchers.IO) {
@@ -519,6 +524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         preferences.clearAuthSession()
         SilentWatchdogScheduler.cancel(getApplication())
+        ForegroundPushManager.disconnect()
         StickyForegroundService.stopService(getApplication())
         WorkManager.getInstance(getApplication()).cancelAllWork()
         _orders.value = emptyList()
@@ -553,6 +559,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!preferences.isLoggedIn()) return
         preferences.clearAuthSession()
         SilentWatchdogScheduler.cancel(getApplication())
+        ForegroundPushManager.disconnect()
         StickyForegroundService.stopService(getApplication())
         WorkManager.getInstance(getApplication()).cancelAllWork()
         _orders.value = emptyList()
@@ -950,9 +957,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _loginError.value = null
 
         if (enableForeground && preferences.isConfigured()) {
+            ForegroundPushManager.disconnect()
             StickyForegroundService.startService(getApplication())
         } else {
             StickyForegroundService.stopService(getApplication())
+            ForegroundPushManager.onAppForegrounded(getApplication())
         }
         if (preferences.isLoggedIn()) {
             SilentWatchdogScheduler.scheduleNext(getApplication())

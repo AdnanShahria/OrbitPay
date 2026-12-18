@@ -133,6 +133,18 @@ class SyncWorker(
                 )
             }
 
+            val incrementalRes = OrderSyncHelper.performIncrementalSync(
+                context = applicationContext,
+                preferencesManager = preferencesManager,
+                apiClient = apiClient
+            )
+            if (incrementalRes.exceptionOrNull() is UnauthorizedException) {
+                Log.w(TAG, "Background incremental sync returned 401 Unauthorized; clearing stale session.")
+                preferencesManager.clearAuthSession()
+                StickyForegroundService.stopService(applicationContext)
+                return@withContext Result.failure()
+            }
+
             SilentWatchdogScheduler.scheduleNext(applicationContext)
             SilentWatchdogScheduler.requestNotificationListenerRebind(applicationContext)
 

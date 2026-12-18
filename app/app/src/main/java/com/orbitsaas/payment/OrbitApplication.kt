@@ -51,14 +51,18 @@ class OrbitApplication : Application() {
             SilentWatchdogScheduler.scheduleNext(this)
             SilentWatchdogScheduler.requestNotificationListenerRebind(this)
 
-            // Start sticky background service when Always-On Mode is enabled (default ON)
+            // Start sticky background service only when Always-On Mode is explicitly enabled
             if (preferencesManager.isForegroundServiceEnabled && preferencesManager.isConfigured()) {
                 try {
                     StickyForegroundService.startService(this)
                 } catch (e: Exception) {
                     Log.w(TAG, "Unable to auto-start foreground service on app launch: ${e.message}")
                 }
+            } else {
+                StickyForegroundService.cancelForegroundNotification(this)
             }
+        } else {
+            StickyForegroundService.cancelForegroundNotification(this)
         }
     }
 

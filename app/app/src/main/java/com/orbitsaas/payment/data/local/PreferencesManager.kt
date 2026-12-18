@@ -141,19 +141,19 @@ class PreferencesManager(context: Context) {
         }
 
     var isForegroundServiceEnabled: Boolean
-        get() = prefs.getBoolean(KEY_FG_SERVICE_ENABLED, true)
+        get() = prefs.getBoolean(KEY_FG_SERVICE_ENABLED, false)
         set(value) {
             prefs.edit().putBoolean(KEY_FG_SERVICE_ENABLED, value).apply()
             _isForegroundServiceEnabledFlow.value = value
         }
 
     fun ensureBackgroundResilienceDefaults() {
-        if (!prefs.getBoolean(KEY_BG_RESILIENCE_MIGRATED_V2, false)) {
+        if (!prefs.getBoolean(KEY_BG_QUIET_MODE_MIGRATED_V3, false)) {
             prefs.edit()
-                .putBoolean(KEY_FG_SERVICE_ENABLED, true)
-                .putBoolean(KEY_BG_RESILIENCE_MIGRATED_V2, true)
+                .putBoolean(KEY_FG_SERVICE_ENABLED, false)
+                .putBoolean(KEY_BG_QUIET_MODE_MIGRATED_V3, true)
                 .apply()
-            _isForegroundServiceEnabledFlow.value = true
+            _isForegroundServiceEnabledFlow.value = false
         }
     }
 
@@ -174,6 +174,32 @@ class PreferencesManager(context: Context) {
         set(value) {
             prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_AT, value).apply()
         }
+
+    var pendingInstallVersionCode: Int
+        get() = prefs.getInt(KEY_PENDING_INSTALL_VERSION_CODE, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_PENDING_INSTALL_VERSION_CODE, value).apply()
+        }
+
+    var pendingInstallRequestedAt: Long
+        get() = prefs.getLong(KEY_PENDING_INSTALL_REQUESTED_AT, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_PENDING_INSTALL_REQUESTED_AT, value).apply()
+        }
+
+    var pendingInstallReleaseJson: String
+        get() = prefs.getString(KEY_PENDING_INSTALL_RELEASE_JSON, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_PENDING_INSTALL_RELEASE_JSON, value).apply()
+        }
+
+    fun clearPendingInstall() {
+        prefs.edit()
+            .remove(KEY_PENDING_INSTALL_VERSION_CODE)
+            .remove(KEY_PENDING_INSTALL_REQUESTED_AT)
+            .remove(KEY_PENDING_INSTALL_RELEASE_JSON)
+            .apply()
+    }
 
     var isDarkTheme: Boolean
         get() = prefs.getBoolean(KEY_IS_DARK_THEME, false)
@@ -361,10 +387,13 @@ class PreferencesManager(context: Context) {
         private const val KEY_FCM_TOKEN = "fcm_token"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_FG_SERVICE_ENABLED = "fg_service_enabled"
-        private const val KEY_BG_RESILIENCE_MIGRATED_V2 = "bg_resilience_migrated_v2"
+        private const val KEY_BG_QUIET_MODE_MIGRATED_V3 = "bg_quiet_mode_migrated_v3"
         private const val KEY_LAST_HEARTBEAT = "last_heartbeat"
         private const val KEY_LAST_HEARTBEAT_AT = "last_heartbeat_at"
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
+        private const val KEY_PENDING_INSTALL_VERSION_CODE = "pending_install_version_code"
+        private const val KEY_PENDING_INSTALL_REQUESTED_AT = "pending_install_requested_at"
+        private const val KEY_PENDING_INSTALL_RELEASE_JSON = "pending_install_release_json"
         private const val KEY_IS_DARK_THEME = "is_dark_theme"
         private const val KEY_EXTRA_TRUSTED_SENDERS = "extra_trusted_senders"
         private const val KEY_LAST_INBOX_SCAN_AT = "last_inbox_scan_at"

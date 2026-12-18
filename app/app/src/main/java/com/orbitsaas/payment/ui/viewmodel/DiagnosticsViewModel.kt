@@ -21,6 +21,7 @@ import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.interceptors.parsers.MfsParser
 import com.orbitsaas.payment.interceptors.parsers.ParseOutcome
 import com.orbitsaas.payment.service.FcmTokenRegistrar
+import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.PushWebSocketClient
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.service.WsPushState
@@ -243,7 +244,11 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         runCatching {
-            StickyForegroundService.reconnectWebSocket(ctx)
+            if (preferences.isForegroundServiceEnabled && preferences.isConfigured()) {
+                StickyForegroundService.reconnectWebSocket(ctx)
+            } else {
+                ForegroundPushManager.reconnectNow(ctx)
+            }
         }.onSuccess {
             _feedbackMessage.value = ctx.getString(R.string.diag_ws_reconnecting)
         }.onFailure { err ->

@@ -164,8 +164,8 @@
     <string name="settings_extra_senders_placeholder">BKASH:bKashAlert,NAGAD:16167</string>
     <string name="settings_extra_senders_helper">সাপোর্ট থেকে না বললে পরিবর্তন করার দরকার নেই। ব্যক্তিগত 01XXXXXXXXX নম্বর সবসময় ব্লক থাকবে।</string>
     <string name="settings_resilience_title">ব্যাকগ্রাউন্ড সুরক্ষা ও সহায়তা</string>
-    <string name="settings_foreground_title">সার্বক্ষণিক ব্যাকগ্রাউন্ড সিঙ্ক</string>
-    <string name="settings_foreground_desc">কোনো পপ-আপ ছাড়াই নীরব ব্যাকগ্রাউন্ড সার্ভিস ও ২০ মিনিট পরপর অটো-রিস্টার্ট সচল রাখে। বন্ধ রাখলে শুধু ২০ মিনিটের নীরব ওয়াচডগ ও WorkManager চালু থাকবে।</string>
+    <string name="settings_foreground_title">সার্বক্ষণিক নোটিফিকেশন বার সার্ভিস</string>
+    <string name="settings_foreground_desc">ডিফল্টভাবে বন্ধ (নীরব মোড): নোটিফিকেশন প্যানেলে স্থায়ী নোটিফিকেশন দেখাবে না—শুধুমাত্র পেমেন্ট বা নতুন নোটিফিকেশন এলে দেখা যাবে। আপনার ফোনে ব্যাকগ্রাউন্ড সিঙ্ক বন্ধ হয়ে গেলে তবেই এটি চালু করুন।</string>
     <string name="settings_setup_guide_title">অনুমতি ও সেটআপ গাইড</string>
     <string name="settings_setup_guide_desc">Play Protect সমাধান, অনুমতির কারণ ও অ্যাপ ব্যবহারের নিয়ম দেখুন</string>
     <string name="settings_save_button">সেটিংস সংরক্ষণ করুন</string>

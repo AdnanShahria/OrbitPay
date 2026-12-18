@@ -3,10 +3,13 @@ package com.orbitsaas.payment.ui.components
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +18,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -26,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -47,11 +54,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -60,6 +70,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.remote.DynamicPaymentActionDto
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
@@ -157,6 +168,9 @@ fun PaymentIntentCard(
     intent: PaymentIntentDto,
     serverBaseUrl: String,
     fallbackAppName: String,
+    serialNumber: Int? = null,
+    collapsible: Boolean = false,
+    initiallyExpanded: Boolean = !collapsible,
     isHighlighted: Boolean = false,
     isActionInProgress: Boolean = false,
     onApproveClick: () -> Unit,
@@ -165,13 +179,21 @@ fun PaymentIntentCard(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(if (collapsible) 16.dp else 20.dp)
     val borderColor = if (isHighlighted) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.outline
     }
     val borderWidth = if (isHighlighted) 2.dp else 1.dp
+
+    var expanded by rememberSaveable(intent.id, collapsible) {
+        mutableStateOf(if (collapsible) (initiallyExpanded || isHighlighted) else true)
+    }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "PaymentCardChevron"
+    )
 
     val displayAppName = resolvePaymentProjectLabel(intent, fallbackAppName)
     val (mediumLabel, mediumIcon) = resolvePaymentMediumLabel(intent)
@@ -232,95 +254,233 @@ fun PaymentIntentCard(
             .fillMaxWidth()
             .border(borderWidth, borderColor, cardShape),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (collapsible) 1.dp else 2.dp),
         shape = cardShape
     ) {
         Column(
             modifier = Modifier.fillMaxWidth()
         ) {
-            // Top Context Strip: Project + Medium + Status
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            if (collapsible) {
+                // Compact Shaped Collapsible Header: Serial # + Title + Amount + Chevron
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ProjectTagChip(projectName = displayAppName)
-                    MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                    if (serialNumber != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Text(
+                                text = serialNumber.toString(),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = displayTitle,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (expanded) 3 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Text(
+                        text = formattedPrimaryAmount,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = if (normalizedStatus == "VERIFIED") OrbitSemanticColors.statusGreen else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.ExpandMore,
+                                contentDescription = if (expanded) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(chevronRotation)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Top Context Strip: Project + Medium + Status (uncollapsed inspector mode)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (serialNumber != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Text(
+                                    text = "#$serialNumber",
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        ProjectTagChip(projectName = displayAppName)
+                        MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                    }
+
+                    Spacer(modifier = Modifier.size(8.dp))
+
+                    StatusPill(
+                        label = statusLabel,
+                        foreground = statusFg,
+                        background = statusBg
+                    )
                 }
 
-                Spacer(modifier = Modifier.size(8.dp))
-
-                StatusPill(
-                    label = statusLabel,
-                    foreground = statusFg,
-                    background = statusBg
-                )
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
             }
 
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Title, Subtitle + Hero Amount
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
+            AnimatedVisibility(visible = !collapsible || expanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    if (collapsible) {
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                    }
+
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = displayTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (subtitleText.isNotEmpty()) {
-                            Text(
-                                text = subtitleText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (intent.externalRefId.isNotBlank() && !intent.externalRefId.startsWith("lnk_", ignoreCase = true)) {
-                            Text(
-                                text = "#${intent.externalRefId}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                        if (collapsible) {
+                            // Project + Medium + Status inside expanded body
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ProjectTagChip(projectName = displayAppName)
+                                    MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                                }
 
-                    Spacer(modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.size(8.dp))
 
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = formattedPrimaryAmount,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = if (normalizedStatus == "VERIFIED") OrbitSemanticColors.statusGreen else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                                StatusPill(
+                                    label = statusLabel,
+                                    foreground = statusFg,
+                                    background = statusBg
+                                )
+                            }
+
+                            if (subtitleText.isNotEmpty() || (intent.externalRefId.isNotBlank() && !intent.externalRefId.startsWith("lnk_", ignoreCase = true))) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (subtitleText.isNotEmpty()) {
+                                        Text(
+                                            text = subtitleText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (intent.externalRefId.isNotBlank() && !intent.externalRefId.startsWith("lnk_", ignoreCase = true)) {
+                                        Text(
+                                            text = "#${intent.externalRefId}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Title, Subtitle + Hero Amount (non-collapsible inspector mode)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = displayTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (subtitleText.isNotEmpty()) {
+                                        Text(
+                                            text = subtitleText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (intent.externalRefId.isNotBlank() && !intent.externalRefId.startsWith("lnk_", ignoreCase = true)) {
+                                        Text(
+                                            text = "#${intent.externalRefId}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.size(12.dp))
+
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = formattedPrimaryAmount,
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (normalizedStatus == "VERIFIED") OrbitSemanticColors.statusGreen else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
 
                 // MFS Provider + TrxID + Sender inside tonal strip
                 val hasMfsDetails = !intent.provider.isNullOrBlank() ||
@@ -625,194 +785,185 @@ fun PaymentIntentCard(
                 }
             }
 
-            // Action Buttons (>= 48dp touch targets)
+            // Compact Single-Row Action Buttons
             val hasAnyButton = isActionable || canMarkVerifiedCorrection || canMarkUnverified || intent.actions.isNotEmpty() || safeAdminUrl != null || safeReceiptUrl != null
             if (hasAnyButton) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val btnShape = RoundedCornerShape(12.dp)
-
                     if (isActionable) {
-                        Button(
-                            onClick = onApproveClick,
+                        CompactActionPillButton(
+                            label = stringResource(R.string.intent_approve),
+                            icon = Icons.Default.Check,
+                            filled = true,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            borderColor = MaterialTheme.colorScheme.primary,
                             enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            if (isActionInProgress) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.intent_approve),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                            isLoading = isActionInProgress,
+                            onClick = onApproveClick
+                        )
 
-                        OutlinedButton(
-                            onClick = onRejectClick,
+                        CompactActionPillButton(
+                            label = stringResource(R.string.intent_reject),
+                            icon = Icons.Default.Close,
+                            filled = false,
+                            containerColor = Color.Transparent,
+                            contentColor = OrbitSemanticColors.statusRed,
+                            borderColor = StatusRed.copy(alpha = 0.45f),
                             enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusRed)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.intent_reject),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                            onClick = onRejectClick
+                        )
                     }
 
                     if (canMarkVerifiedCorrection) {
-                        OutlinedButton(
-                            onClick = onApproveClick,
+                        CompactActionPillButton(
+                            label = stringResource(R.string.intent_mark_verified_correction),
+                            icon = Icons.Default.Check,
+                            filled = false,
+                            containerColor = Color.Transparent,
+                            contentColor = OrbitSemanticColors.statusGreen,
+                            borderColor = StatusGreen.copy(alpha = 0.45f),
                             enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusGreen)
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.intent_mark_verified_correction),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                            onClick = onApproveClick
+                        )
                     }
 
                     if (canMarkUnverified) {
-                        OutlinedButton(
-                            onClick = onRejectClick,
+                        CompactActionPillButton(
+                            label = stringResource(R.string.intent_mark_unverified),
+                            icon = Icons.Default.Close,
+                            filled = false,
+                            containerColor = Color.Transparent,
+                            contentColor = OrbitSemanticColors.statusRed,
+                            borderColor = StatusRed.copy(alpha = 0.45f),
                             enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusRed)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.intent_mark_unverified),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                            onClick = onRejectClick
+                        )
                     }
 
                     intent.actions.forEach { action ->
                         val styleLower = action.style.lowercase(Locale.US)
                         when (styleLower) {
-                            "primary" -> {
-                                Button(
-                                    onClick = { onDynamicActionClick(action) },
-                                    enabled = !isActionInProgress,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    shape = btnShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                ) {
-                                    Text(
-                                        text = action.label,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-                            "danger" -> {
-                                OutlinedButton(
-                                    onClick = { onDynamicActionClick(action) },
-                                    enabled = !isActionInProgress,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    shape = btnShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.45f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusRed)
-                                ) {
-                                    Text(
-                                        text = action.label,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-                            else -> {
-                                OutlinedButton(
-                                    onClick = { onDynamicActionClick(action) },
-                                    enabled = !isActionInProgress,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    shape = btnShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
-                                ) {
-                                    Text(
-                                        text = action.label,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
+                            "primary" -> CompactActionPillButton(
+                                label = action.label,
+                                filled = true,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                borderColor = MaterialTheme.colorScheme.primary,
+                                enabled = !isActionInProgress,
+                                onClick = { onDynamicActionClick(action) }
+                            )
+                            "danger" -> CompactActionPillButton(
+                                label = action.label,
+                                filled = false,
+                                containerColor = Color.Transparent,
+                                contentColor = OrbitSemanticColors.statusRed,
+                                borderColor = StatusRed.copy(alpha = 0.45f),
+                                enabled = !isActionInProgress,
+                                onClick = { onDynamicActionClick(action) }
+                            )
+                            else -> CompactActionPillButton(
+                                label = action.label,
+                                filled = false,
+                                containerColor = Color.Transparent,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                                enabled = !isActionInProgress,
+                                onClick = { onDynamicActionClick(action) }
+                            )
                         }
                     }
 
                     if (safeReceiptUrl != null) {
-                        OutlinedButton(
-                            onClick = { openSafeExternalUrl(context, safeReceiptUrl, serverBaseUrl) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.intent_view_receipt),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                        CompactActionPillButton(
+                            label = stringResource(R.string.intent_view_receipt),
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                            filled = false,
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            borderColor = MaterialTheme.colorScheme.outline,
+                            onClick = { openSafeExternalUrl(context, safeReceiptUrl, serverBaseUrl) }
+                        )
                     }
 
                     if (safeAdminUrl != null) {
-                        OutlinedButton(
-                            onClick = { openSafeExternalUrl(context, safeAdminUrl, serverBaseUrl) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.intent_open_admin),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                        CompactActionPillButton(
+                            label = stringResource(R.string.intent_open_admin),
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            filled = false,
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            borderColor = MaterialTheme.colorScheme.outline,
+                            onClick = { openSafeExternalUrl(context, safeAdminUrl, serverBaseUrl) }
+                        )
                     }
                 }
             }
             }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactActionPillButton(
+    label: String,
+    icon: ImageVector? = null,
+    filled: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    onClick: () -> Unit
+) {
+    val pillShape = RoundedCornerShape(8.dp)
+    val effectiveAlpha = if (enabled) 1f else 0.5f
+    Surface(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(pillShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = pillShape,
+        color = if (filled) containerColor.copy(alpha = effectiveAlpha) else containerColor,
+        border = if (filled) null else BorderStroke(1.dp, borderColor.copy(alpha = effectiveAlpha))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.5.dp,
+                    color = contentColor
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor.copy(alpha = effectiveAlpha),
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = contentColor.copy(alpha = effectiveAlpha),
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
