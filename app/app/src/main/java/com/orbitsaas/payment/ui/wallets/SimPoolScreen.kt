@@ -3,6 +3,8 @@ package com.orbitsaas.payment.ui.wallets
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
@@ -44,18 +49,20 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,8 +84,10 @@ import com.orbitsaas.payment.data.remote.WalletRotationDto
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.ProviderBadgeChip
 import com.orbitsaas.payment.ui.components.ProviderDot
+import com.orbitsaas.payment.ui.components.SegmentedPillTabs
 import com.orbitsaas.payment.ui.components.StatusPill
 import com.orbitsaas.payment.ui.components.formatBdtAmount
+import com.orbitsaas.payment.ui.components.providerColor
 import com.orbitsaas.payment.ui.components.providerDisplayName
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusAmber
@@ -243,29 +252,41 @@ fun SimPoolScreen(
         }
     }
 
-    if (showAddDialog) {
-        AddSimWalletDialog(
-            isSubmitting = state.isWalletMutating,
-            onDismiss = { showAddDialog = false },
-            onAdd = { provider, number, accountType, label, slotIdx, isPrimary ->
-                onCreateWallet(provider, number, accountType, label, slotIdx, isPrimary) { ok ->
-                    if (ok) showAddDialog = false
+    if (showAddDialog || editingWallet != null) {
+        val currentEditing = editingWallet
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                if (!state.isWalletMutating) {
+                    showAddDialog = false
+                    editingWallet = null
                 }
-            }
-        )
-    }
-
-    editingWallet?.let { wallet ->
-        EditSimWalletDialog(
-            wallet = wallet,
-            isSubmitting = state.isWalletMutating,
-            onDismiss = { if (!state.isWalletMutating) editingWallet = null },
-            onSave = { number, accountType, label, isPrimary ->
-                onUpdateWallet(wallet.id, number, accountType, label, isPrimary) { ok ->
-                    if (ok) editingWallet = null
+            },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            SimWalletFormSheet(
+                existingWallet = currentEditing,
+                isSubmitting = state.isWalletMutating,
+                onDismiss = {
+                    if (!state.isWalletMutating) {
+                        showAddDialog = false
+                        editingWallet = null
+                    }
+                },
+                onSubmit = { provider, number, accountType, label, slotIdx, isPrimary ->
+                    if (currentEditing == null) {
+                        onCreateWallet(provider, number, accountType, label, slotIdx, isPrimary) { ok ->
+                            if (ok) showAddDialog = false
+                        }
+                    } else {
+                        onUpdateWallet(currentEditing.id, number, accountType, label, isPrimary) { ok ->
+                            if (ok) editingWallet = null
+                        }
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     pendingDeleteWallet?.let { wallet ->
@@ -636,12 +657,12 @@ private fun EmptySimPoolCard(onAddClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddSimWalletDialog(
+private fun SimWalletFormSheet(
+    existingWallet: WalletRotationDto?,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onAdd: (
+    onSubmit: (
         provider: String,
         walletNumber: String,
         accountType: String,
@@ -650,172 +671,31 @@ private fun AddSimWalletDialog(
         isPrimary: Boolean
     ) -> Unit
 ) {
+    val isEdit = existingWallet != null
     val providers = listOf("BKASH", "NAGAD", "ROCKET", "UPAY", "CELLFIN")
     val accountTypes = listOf("PERSONAL", "PRA", "MERCHANT")
-    var selectedProvider by remember { mutableStateOf("BKASH") }
-    var selectedAccountType by remember { mutableStateOf("PERSONAL") }
-    var number by remember { mutableStateOf("") }
-    var label by remember { mutableStateOf("") }
-    var simSlot by remember { mutableStateOf<Int?>(1) }
-    var isPrimary by remember { mutableStateOf(false) }
-    var localError by remember { mutableStateOf<String?>(null) }
-
-    val invalidNumberMsg = stringResource(R.string.diag_sim_invalid_number)
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
-    )
-
-    AlertDialog(
-        onDismissRequest = { if (!isSubmitting) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = stringResource(R.string.sim_pool_add_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.sim_pool_field_provider),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    providers.forEach { p ->
-                        FilterChip(
-                            selected = selectedProvider == p,
-                            onClick = { selectedProvider = p },
-                            label = { Text(providerDisplayName(p)) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = number,
-                    onValueChange = {
-                        number = it
-                        localError = null
-                    },
-                    label = { Text(stringResource(R.string.diag_preflight_sim_dialog_label)) },
-                    placeholder = { Text(stringResource(R.string.diag_preflight_sim_dialog_placeholder)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    accountTypes.forEach { t ->
-                        FilterChip(
-                            selected = selectedAccountType == t,
-                            onClick = { selectedAccountType = t },
-                            label = { Text(t) }
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1, 2).forEach { slot ->
-                        FilterChip(
-                            selected = simSlot == slot,
-                            onClick = { simSlot = if (simSlot == slot) null else slot },
-                            label = { Text(stringResource(R.string.dashboard_sim_slot_short, slot)) }
-                        )
-                    }
-                    FilterChip(
-                        selected = isPrimary,
-                        onClick = { isPrimary = !isPrimary },
-                        label = { Text(stringResource(R.string.sim_pool_primary_badge)) }
-                    )
-                }
-
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text(stringResource(R.string.sim_pool_field_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                localError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OrbitSemanticColors.statusRed
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val clean = number.replace(Regex("[^0-9]"), "")
-                    if (!clean.matches(Regex("^01[3-9]\\d{8,9}$"))) {
-                        localError = invalidNumberMsg
-                        return@Button
-                    }
-                    onAdd(selectedProvider, clean, selectedAccountType, label.ifBlank { null }, simSlot, isPrimary)
-                },
-                enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text(stringResource(R.string.sim_pool_add_submit))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        }
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EditSimWalletDialog(
-    wallet: WalletRotationDto,
-    isSubmitting: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (
-        walletNumber: String,
-        accountType: String,
-        label: String?,
-        isPrimary: Boolean
-    ) -> Unit
-) {
-    val accountTypes = listOf("PERSONAL", "PRA", "MERCHANT")
-    val initialType = when (wallet.accountType.uppercase(Locale.US)) {
+    val initialType = when (existingWallet?.accountType?.uppercase(Locale.US)) {
         "AGENT", "PRA" -> "PRA"
         "MERCHANT" -> "MERCHANT"
         else -> "PERSONAL"
     }
-    var number by remember(wallet.id) { mutableStateOf(wallet.walletNumber) }
-    var selectedAccountType by remember(wallet.id) { mutableStateOf(initialType) }
-    var label by remember(wallet.id) { mutableStateOf(wallet.label.orEmpty()) }
-    var isPrimary by remember(wallet.id) { mutableStateOf(wallet.isPrimary) }
+
+    var selectedProvider by remember(existingWallet?.id) {
+        mutableStateOf(existingWallet?.provider?.uppercase(Locale.US) ?: "BKASH")
+    }
+    var selectedAccountType by remember(existingWallet?.id) { mutableStateOf(initialType) }
+    var number by remember(existingWallet?.id) { mutableStateOf(existingWallet?.walletNumber.orEmpty()) }
+    var label by remember(existingWallet?.id) { mutableStateOf(existingWallet?.label.orEmpty()) }
+    var simSlot by remember(existingWallet?.id) {
+        mutableStateOf<Int?>(existingWallet?.simSlotIndex ?: 1)
+    }
+    var isPrimary by remember(existingWallet?.id) {
+        mutableStateOf(existingWallet?.isPrimary ?: false)
+    }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val invalidNumberMsg = stringResource(R.string.diag_sim_invalid_number)
+    val fieldShape = RoundedCornerShape(12.dp)
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = MaterialTheme.colorScheme.primary,
         unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -823,69 +703,289 @@ private fun EditSimWalletDialog(
         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
     )
 
-    AlertDialog(
-        onDismissRequest = { if (!isSubmitting) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = stringResource(R.string.sim_pool_edit_title, providerDisplayName(wallet.provider)),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = number,
-                    onValueChange = {
-                        number = it
-                        localError = null
-                    },
-                    label = { Text(stringResource(R.string.diag_preflight_sim_dialog_label)) },
-                    placeholder = { Text(stringResource(R.string.diag_preflight_sim_dialog_placeholder)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
                     shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    accountTypes.forEach { t ->
-                        FilterChip(
-                            selected = selectedAccountType == t,
-                            onClick = { selectedAccountType = t },
-                            label = { Text(t) }
+                    color = providerColor(selectedProvider).copy(alpha = 0.14f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.SimCard,
+                            contentDescription = null,
+                            tint = providerColor(selectedProvider),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-
-                FilterChip(
-                    selected = isPrimary,
-                    onClick = { isPrimary = !isPrimary },
-                    label = { Text(stringResource(R.string.sim_pool_primary_badge)) }
-                )
-
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text(stringResource(R.string.sim_pool_field_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                localError?.let { err ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = err,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OrbitSemanticColors.statusRed
+                        text = if (isEdit) {
+                            stringResource(R.string.sim_pool_edit_title, providerDisplayName(existingWallet!!.provider))
+                        } else {
+                            stringResource(R.string.sim_pool_add_title)
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.sim_pool_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-        },
-        confirmButton = {
+            IconButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.common_close),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Provider Selector (Add mode)
+        if (!isEdit) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.sim_pool_field_provider),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    providers.forEach { p ->
+                        val selected = selectedProvider == p
+                        val brandColor = providerColor(p)
+                        val chipShape = RoundedCornerShape(12.dp)
+                        Surface(
+                            modifier = Modifier
+                                .clip(chipShape)
+                                .clickable { selectedProvider = p },
+                            shape = chipShape,
+                            color = if (selected) brandColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) brandColor else MaterialTheme.colorScheme.outline
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ProviderDot(provider = p, size = 8.dp)
+                                Text(
+                                    text = providerDisplayName(p),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) brandColor else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mobile Number
+        OutlinedTextField(
+            value = number,
+            onValueChange = {
+                number = it
+                localError = null
+            },
+            label = { Text(stringResource(R.string.diag_preflight_sim_dialog_label)) },
+            placeholder = { Text(stringResource(R.string.diag_preflight_sim_dialog_placeholder)) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = "tnum"
+            ),
+            shape = fieldShape,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Account Type Segmented Control
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.sim_pool_account_type_label),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            SegmentedPillTabs(
+                options = accountTypes,
+                selectedIndex = accountTypes.indexOf(selectedAccountType).coerceAtLeast(0),
+                onSelect = { idx ->
+                    selectedAccountType = accountTypes.getOrElse(idx) { "PERSONAL" }
+                }
+            )
+        }
+
+        // SIM Slot (Add mode) + Primary Toggle Row
+        if (!isEdit) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(1, 2).forEach { slot ->
+                    val selected = simSlot == slot
+                    val slotShape = RoundedCornerShape(12.dp)
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(slotShape)
+                            .clickable { simSlot = if (simSlot == slot) null else slot },
+                        shape = slotShape,
+                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SimCard,
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.dashboard_sim_slot_short, slot),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(fieldShape)
+                .border(1.dp, MaterialTheme.colorScheme.outline, fieldShape)
+                .clickable { isPrimary = !isPrimary },
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            shape = fieldShape
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isPrimary) Icons.Default.Star else Icons.Default.StarOutline,
+                        contentDescription = null,
+                        tint = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.sim_pool_primary_badge),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.sim_pool_primary_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = isPrimary,
+                    onCheckedChange = { isPrimary = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = label,
+            onValueChange = { label = it },
+            label = { Text(stringResource(R.string.sim_pool_field_label)) },
+            singleLine = true,
+            shape = fieldShape,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        localError?.let { err ->
+            Text(
+                text = err,
+                style = MaterialTheme.typography.labelMedium,
+                color = OrbitSemanticColors.statusRed
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                shape = fieldShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Text(stringResource(R.string.common_cancel))
+            }
+
             Button(
                 onClick = {
                     val clean = number.replace(Regex("[^0-9]"), "")
@@ -893,11 +993,13 @@ private fun EditSimWalletDialog(
                         localError = invalidNumberMsg
                         return@Button
                     }
-                    onSave(clean, selectedAccountType, label.ifBlank { null }, isPrimary)
+                    onSubmit(selectedProvider, clean, selectedAccountType, label.ifBlank { null }, simSlot, isPrimary)
                 },
                 enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp),
-                shape = RoundedCornerShape(12.dp)
+                modifier = Modifier
+                    .weight(1.4f)
+                    .heightIn(min = 48.dp),
+                shape = fieldShape
             ) {
                 if (isSubmitting) {
                     CircularProgressIndicator(
@@ -906,18 +1008,14 @@ private fun EditSimWalletDialog(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 } else {
-                    Text(stringResource(R.string.sim_pool_edit_submit))
+                    Text(
+                        text = stringResource(
+                            if (isEdit) R.string.sim_pool_edit_submit else R.string.sim_pool_add_submit
+                        ),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.common_cancel))
-            }
         }
-    )
+    }
 }

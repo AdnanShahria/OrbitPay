@@ -35,6 +35,7 @@ import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.service.DynamicPushDispatcher
 import com.orbitsaas.payment.service.FcmTokenRegistrar
 import com.orbitsaas.payment.service.ForegroundPushManager
+import com.orbitsaas.payment.service.PersistentOrderAlertManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.util.SimSlotReader
@@ -523,6 +524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val deviceKeyToRevoke = preferences.deviceKey
 
         preferences.clearAuthSession()
+        PersistentOrderAlertManager.acknowledgeAll(getApplication())
         SilentWatchdogScheduler.cancel(getApplication())
         ForegroundPushManager.disconnect()
         StickyForegroundService.stopService(getApplication())
@@ -558,6 +560,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun handleUnauthorized(message: String?) {
         if (!preferences.isLoggedIn()) return
         preferences.clearAuthSession()
+        PersistentOrderAlertManager.acknowledgeAll(getApplication())
         SilentWatchdogScheduler.cancel(getApplication())
         ForegroundPushManager.disconnect()
         StickyForegroundService.stopService(getApplication())

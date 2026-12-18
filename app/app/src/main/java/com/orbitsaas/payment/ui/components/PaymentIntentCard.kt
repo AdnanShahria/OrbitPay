@@ -4,23 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -40,11 +34,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -59,9 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -70,7 +60,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.remote.DynamicPaymentActionDto
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
@@ -190,10 +179,6 @@ fun PaymentIntentCard(
     var expanded by rememberSaveable(intent.id, collapsible) {
         mutableStateOf(if (collapsible) (initiallyExpanded || isHighlighted) else true)
     }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "PaymentCardChevron"
-    )
 
     val displayAppName = resolvePaymentProjectLabel(intent, fallbackAppName)
     val (mediumLabel, mediumIcon) = resolvePaymentMediumLabel(intent)
@@ -272,19 +257,7 @@ fun PaymentIntentCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (serialNumber != null) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Text(
-                                text = serialNumber.toString(),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        SerialNumberBadge(number = serialNumber)
                     }
 
                     Text(
@@ -305,23 +278,7 @@ fun PaymentIntentCard(
                         maxLines = 1
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.ExpandMore,
-                                contentDescription = if (expanded) "Collapse" else "Expand",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .rotate(chevronRotation)
-                            )
-                        }
-                    }
+                    CollapsibleChevronBadge(expanded = expanded)
                 }
             } else {
                 // Top Context Strip: Project + Medium + Status (uncollapsed inspector mode)
@@ -907,63 +864,6 @@ fun PaymentIntentCard(
             }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CompactActionPillButton(
-    label: String,
-    icon: ImageVector? = null,
-    filled: Boolean,
-    containerColor: Color,
-    contentColor: Color,
-    borderColor: Color,
-    enabled: Boolean = true,
-    isLoading: Boolean = false,
-    onClick: () -> Unit
-) {
-    val pillShape = RoundedCornerShape(8.dp)
-    val effectiveAlpha = if (enabled) 1f else 0.5f
-    Surface(
-        modifier = Modifier
-            .height(32.dp)
-            .clip(pillShape)
-            .clickable(enabled = enabled, onClick = onClick),
-        shape = pillShape,
-        color = if (filled) containerColor.copy(alpha = effectiveAlpha) else containerColor,
-        border = if (filled) null else BorderStroke(1.dp, borderColor.copy(alpha = effectiveAlpha))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 1.5.dp,
-                    color = contentColor
-                )
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor.copy(alpha = effectiveAlpha),
-                    modifier = Modifier.size(12.dp)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = contentColor.copy(alpha = effectiveAlpha),
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }

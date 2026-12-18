@@ -60,6 +60,7 @@ import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.service.DynamicPushDispatcher
 import com.orbitsaas.payment.service.ForegroundPushManager
+import com.orbitsaas.payment.service.PersistentOrderAlertManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.ui.diagnostics.DiagnosticsScreen
@@ -129,6 +130,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         checkAndStartForegroundService()
         viewModel.refreshAllIfStale(force = false)
+        PersistentOrderAlertManager.repostIfPending(this)
         lifecycleScope.launch {
             val resumedInstall = AppUpdateManager.resumePendingInstallIfPermitted(this@MainActivity)
             if (!resumedInstall) {
@@ -143,6 +145,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncomingNotificationIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(PersistentOrderAlertManager.EXTRA_ACKNOWLEDGE_ORDER_ALERTS, false)) {
+            PersistentOrderAlertManager.acknowledgeAll(this)
+        }
         val paymentIntentId = intent.getStringExtra(DynamicPushDispatcher.EXTRA_PAYMENT_INTENT_ID)
         val externalRefId = intent.getStringExtra(DynamicPushDispatcher.EXTRA_EXTERNAL_REF_ID)
         if (!paymentIntentId.isNullOrBlank() || !externalRefId.isNullOrBlank()) {

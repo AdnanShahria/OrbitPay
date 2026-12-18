@@ -138,7 +138,10 @@ fun DiagnosticsScreen(
     val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var simProfileExpanded by rememberSaveable { mutableStateOf(false) }
+    var syncDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     var blockedExpanded by rememberSaveable { mutableStateOf(false) }
+    var parserExpanded by rememberSaveable { mutableStateOf(false) }
     var simDialogTarget by remember { mutableStateOf<SimDialogTarget?>(null) }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
@@ -215,43 +218,19 @@ fun DiagnosticsScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 0. System & Number Profile Check
+            // 0. Smart Plain-Language Health Hero
             item {
-                SystemAndNumberProfileCard(
+                SmartHealthSummaryCard(
                     state = state,
-                    onGrantSimPermission = {
-                        permissionsLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.READ_PHONE_NUMBERS,
-                                Manifest.permission.READ_PHONE_STATE
-                            )
-                        )
-                    },
-                    onConfirmSimClick = { slotIndex, carrierName, existingNumber ->
-                        simDialogTarget = SimDialogTarget(
-                            slotIndex = slotIndex,
-                            carrierName = carrierName,
-                            initialNumber = existingNumber.orEmpty()
-                        )
-                    },
-                    onCopySimNumber = { number ->
-                        clipboardManager.setText(AnnotatedString(number))
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                context.getString(R.string.diag_preflight_sim_copied, number)
-                            )
-                        }
-                    },
-                    onOpenSimPool = onOpenSimPool,
-                    onRunFullCheck = { viewModel.runFullSystemCheck() }
+                    onRefreshCheck = { viewModel.runFullSystemCheck() }
                 )
             }
 
-            // 1. Live Health & Permission Checklist
+            // 1. Essential Phone Permissions (Simple 4-row Checklist)
             item {
-                HealthChecklistCard(
+                EssentialPermissionsCard(
                     state = state,
                     onGrantSms = {
                         permissionsLauncher.launch(
@@ -281,23 +260,87 @@ fun DiagnosticsScreen(
                                     context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                                 }
                             }
-                    },
-                    onStartForegroundService = { viewModel.startForegroundService() },
-                    onOpenAutoStartSettings = { OemBackgroundHelper.openAutoStartOrBackgroundSettings(context) },
-                    onReconnectWebSocket = { viewModel.reconnectPushWebSocket() },
-                    onRefreshFcmToken = { viewModel.refreshFcmToken() }
+                    }
                 )
             }
 
-            // 2. Sync Telemetry & Inbox Recovery (72h Rescan)
+            // 2. Collapsible SIMs & Receiving Wallets
             item {
-                TelemetryAndRescanCard(
-                    state = state,
-                    onRescan = { viewModel.rescanInbox72h() }
-                )
+                CollapsibleDiagnosticSection(
+                    icon = Icons.Default.SimCard,
+                    title = stringResource(R.string.diag_smart_sim_section),
+                    subtitle = state.preflight?.let { pf ->
+                        stringResource(
+                            R.string.diag_preflight_wallets_summary,
+                            pf.walletSummary.activeCount,
+                            pf.walletSummary.totalCount
+                        )
+                    } ?: stringResource(R.string.diag_preflight_subtitle_default),
+                    expanded = simProfileExpanded,
+                    onToggle = { simProfileExpanded = !simProfileExpanded }
+                ) {
+                    SystemAndNumberProfileCard(
+                        state = state,
+                        onGrantSimPermission = {
+                            permissionsLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_PHONE_NUMBERS,
+                                    Manifest.permission.READ_PHONE_STATE
+                                )
+                            )
+                        },
+                        onConfirmSimClick = { slotIndex, carrierName, existingNumber ->
+                            simDialogTarget = SimDialogTarget(
+                                slotIndex = slotIndex,
+                                carrierName = carrierName,
+                                initialNumber = existingNumber.orEmpty()
+                            )
+                        },
+                        onCopySimNumber = { number ->
+                            clipboardManager.setText(AnnotatedString(number))
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.diag_preflight_sim_copied, number)
+                                )
+                            }
+                        },
+                        onOpenSimPool = onOpenSimPool,
+                        onRunFullCheck = { viewModel.runFullSystemCheck() }
+                    )
+                }
             }
 
-            // 3. Blocked Messages Log
+            // 3. Collapsible Sync & Background Details
+            item {
+                CollapsibleDiagnosticSection(
+                    icon = Icons.Default.Sync,
+                    title = stringResource(R.string.diag_smart_sync_section),
+                    subtitle = when (state.wsPushState) {
+                        WsPushState.CONNECTED -> stringResource(R.string.diag_check_ws_connected)
+                        WsPushState.CONNECTING -> stringResource(R.string.diag_check_ws_connecting)
+                        WsPushState.DISCONNECTED -> stringResource(R.string.diag_check_ws_disconnected)
+                        WsPushState.UNAUTHORIZED -> stringResource(R.string.diag_check_ws_unauthorized)
+                    },
+                    expanded = syncDetailsExpanded,
+                    onToggle = { syncDetailsExpanded = !syncDetailsExpanded }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AdvancedConnectionChecklistCard(
+                            state = state,
+                            onStartForegroundService = { viewModel.startForegroundService() },
+                            onOpenAutoStartSettings = { OemBackgroundHelper.openAutoStartOrBackgroundSettings(context) },
+                            onReconnectWebSocket = { viewModel.reconnectPushWebSocket() },
+                            onRefreshFcmToken = { viewModel.refreshFcmToken() }
+                        )
+                        TelemetryAndRescanCard(
+                            state = state,
+                            onRescan = { viewModel.rescanInbox72h() }
+                        )
+                    }
+                }
+            }
+
+            // 4. Blocked Messages Log (collapsible)
             item {
                 BlockedMessagesCard(
                     blockedCount = state.blockedCount,
@@ -307,16 +350,24 @@ fun DiagnosticsScreen(
                 )
             }
 
-            // 4. Interactive Parser Self-Test
+            // 5. Collapsible SMS Parser Self-Test
             item {
-                ParserSelfTestCard(
-                    senderInput = state.testSenderInput,
-                    smsInput = state.testSmsInput,
-                    parseOutcome = state.testParseOutcome,
-                    onSenderChange = { viewModel.updateTestSender(it) },
-                    onSmsChange = { viewModel.updateTestSms(it) },
-                    onClear = { viewModel.clearParserTest() }
-                )
+                CollapsibleDiagnosticSection(
+                    icon = Icons.Default.VerifiedUser,
+                    title = stringResource(R.string.diag_parser_title),
+                    subtitle = stringResource(R.string.diag_parser_subtitle),
+                    expanded = parserExpanded,
+                    onToggle = { parserExpanded = !parserExpanded }
+                ) {
+                    ParserSelfTestCard(
+                        senderInput = state.testSenderInput,
+                        smsInput = state.testSmsInput,
+                        parseOutcome = state.testParseOutcome,
+                        onSenderChange = { viewModel.updateTestSender(it) },
+                        onSmsChange = { viewModel.updateTestSms(it) },
+                        onClear = { viewModel.clearParserTest() }
+                    )
+                }
             }
         }
     }
@@ -1047,18 +1098,165 @@ private fun ConfirmSimNumberDialog(
 }
 
 @Composable
-private fun HealthChecklistCard(
+private fun SmartHealthSummaryCard(
+    state: DiagnosticsUiState,
+    onRefreshCheck: () -> Unit
+) {
+    val missingCount = listOf(
+        state.smsPermissionsGranted,
+        state.postNotificationsGranted,
+        state.notificationListenerEnabled,
+        state.batteryOptimizationIgnored
+    ).count { !it }
+    val allGood = missingCount == 0
+    val cardShape = RoundedCornerShape(18.dp)
+    val accent = if (allGood) StatusGreen else StatusAmber
+    val bgColor = if (allGood) StatusGreenBg else StatusAmberBg
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, accent.copy(alpha = 0.45f), cardShape),
+        color = bgColor,
+        shape = cardShape
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (allGood) Icons.Default.CheckCircle else Icons.Default.Warning,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(28.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = if (allGood) {
+                        stringResource(R.string.diag_smart_all_good)
+                    } else {
+                        stringResource(R.string.diag_smart_needs_attention, missingCount)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.diag_smart_summary_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onRefreshCheck,
+                enabled = !state.isCheckingPreflight,
+                modifier = Modifier.size(40.dp)
+            ) {
+                if (state.isCheckingPreflight) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = stringResource(R.string.common_refresh),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleDiagnosticSection(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val cardShape = RoundedCornerShape(18.dp)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, cardShape),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        shape = cardShape
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clip(cardShape)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EssentialPermissionsCard(
     state: DiagnosticsUiState,
     onGrantSms: () -> Unit,
     onGrantNotifications: () -> Unit,
     onOpenListenerSettings: () -> Unit,
-    onRequestBatteryExemption: () -> Unit,
-    onStartForegroundService: () -> Unit,
-    onOpenAutoStartSettings: () -> Unit,
-    onReconnectWebSocket: () -> Unit,
-    onRefreshFcmToken: () -> Unit
+    onRequestBatteryExemption: () -> Unit
 ) {
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(18.dp)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1068,7 +1266,7 @@ private fun HealthChecklistCard(
         shape = cardShape
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -1127,9 +1325,31 @@ private fun HealthChecklistCard(
                 actionLabel = if (!state.batteryOptimizationIgnored) stringResource(R.string.diag_action_exempt) else null,
                 onAction = onRequestBatteryExemption
             )
+        }
+    }
+}
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-
+@Composable
+private fun AdvancedConnectionChecklistCard(
+    state: DiagnosticsUiState,
+    onStartForegroundService: () -> Unit,
+    onOpenAutoStartSettings: () -> Unit,
+    onReconnectWebSocket: () -> Unit,
+    onRefreshFcmToken: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, cardShape),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        shape = cardShape
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             ChecklistRow(
                 title = stringResource(R.string.diag_check_autostart),
                 subtitle = stringResource(R.string.diag_check_autostart_desc),

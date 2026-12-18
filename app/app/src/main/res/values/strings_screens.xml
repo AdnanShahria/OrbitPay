@@ -104,8 +104,13 @@
     <string name="verify_match_failed">Manual match failed: %1$s</string>
 
     <!-- Diagnostics Screen -->
-    <string name="diag_title">System diagnostics</string>
-    <string name="diag_checklist_title">Capture &amp; sync health</string>
+    <string name="diag_title">System health</string>
+    <string name="diag_smart_all_good">Everything is running smoothly</string>
+    <string name="diag_smart_needs_attention">%1$d setup item(s) need attention</string>
+    <string name="diag_smart_summary_desc">Payments confirm automatically when SMS, notifications, and battery are allowed.</string>
+    <string name="diag_smart_sim_section">SIMs &amp; receiving wallets</string>
+    <string name="diag_smart_sync_section">Sync &amp; background details</string>
+    <string name="diag_checklist_title">Essential phone permissions</string>
     <string name="diag_check_sms_perms">SMS capture permissions</string>
     <string name="diag_check_sms_perms_ok">RECEIVE_SMS &amp; READ_SMS granted</string>
     <string name="diag_check_sms_perms_missing">Required to read and intercept MFS SMS</string>

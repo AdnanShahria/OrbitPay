@@ -174,6 +174,12 @@
     <string name="settings_updates_auto_desc">Checks automatically when you open the app.</string>
     <string name="settings_updates_check_button">Check for updates</string>
     <string name="settings_updates_install_version">Install v%1$s</string>
+    <string name="settings_version_notice_title">Version Notice &amp; Changelog</string>
+    <string name="settings_version_notice_subtitle">See what improved in each app update</string>
+    <string name="settings_version_notice_current">Current</string>
+    <string name="settings_version_notice_v16">v1.0.16 — Compact collapsible Payments, Links &amp; Orders with serial numbers, smoother SIM &amp; Link creation sheets, smart Diagnostics, Bangla-first mode, and tap-to-clear persistent order alerts.</string>
+    <string name="settings_version_notice_v15">v1.0.15 — Silent notification shade (alerts only on payments/orders) and automatic APK install resume after allowing unknown app installs.</string>
+    <string name="settings_version_notice_v14">v1.0.14 — Multi-SIM rotation limits, universal search, and home screen pending verification widget.</string>
     <string name="settings_footer_version">ORBIT Pay Business App · v%1$s</string>
     <string name="settings_footer_stack">Automatic MFS Payment Verification</string>
 
@@ -235,6 +241,9 @@
     <string name="notif_action_open_admin">Open Admin</string>
     <string name="notif_action_result_title">Action completed</string>
     <string name="notif_action_failed_title">Action failed</string>
+    <string name="notif_order_alert_multi_title">%1$d New / Confirmed Orders</string>
+    <string name="notif_order_alert_multi_body">Tap once to open and clear all alerts • Latest: %1$s</string>
+    <string name="notif_order_alert_single_hint">Tap to open &amp; clear • Stays until tapped</string>
     <string name="verify_tab_review_queue">Review (%1$d)</string>
     <string name="verify_tab_unclaimed_sms">SMS (%1$d)</string>
     <string name="verify_tab_order_pay">Orders (%1$d)</string>

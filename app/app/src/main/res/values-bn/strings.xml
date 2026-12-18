@@ -174,6 +174,12 @@
     <string name="settings_updates_auto_desc">অ্যাপ চালু হলেই স্বয়ংক্রিয়ভাবে নতুন আপডেট পরীক্ষা করে।</string>
     <string name="settings_updates_check_button">আপডেট পরীক্ষা করুন</string>
     <string name="settings_updates_install_version">v%1$s ইনস্টল করুন</string>
+    <string name="settings_version_notice_title">ভার্সন নোটিশ ও নতুন পরিবর্তন</string>
+    <string name="settings_version_notice_subtitle">প্রতিটি আপডেটে কী কী উন্নতি হয়েছে দেখুন</string>
+    <string name="settings_version_notice_current">বর্তমান</string>
+    <string name="settings_version_notice_v16">v1.0.16 — পেমেন্ট, লিংক ও অর্ডারে সিরিয়াল নম্বরসহ কমপ্যাক্ট ড্রপ-ডাউন কার্ড, সুন্দর লিংক ও সিম পুল ফর্ম, সহজ সিস্টেম ডায়াগনস্টিকস, বাংলা মোড এবং ট্যাপ না করা পর্যন্ত স্থায়ী অর্ডার নোটিফিকেশন।</string>
+    <string name="settings_version_notice_v15">v1.0.15 — নীরব নোটিফিকেশন মোড (শুধু পেমেন্ট/অর্ডার এলে অ্যালার্ট) এবং পারমিশন দেওয়ার পর স্বয়ংক্রিয় APK আপডেট ইনস্টল।</string>
+    <string name="settings_version_notice_v14">v1.0.14 — মাল্টি-সিম রোটেশন লিমিট, ইউনিভার্সাল সার্চ এবং হোম স্ক্রিন পেন্ডিং পেমেন্ট উইজেট।</string>
     <string name="settings_footer_version">ORBIT Pay বিজনেস অ্যাপ · v%1$s</string>
     <string name="settings_footer_stack">স্বয়ংক্রিয় MFS পেমেন্ট যাচাই ব্যবস্থা</string>
 
@@ -235,6 +241,9 @@
     <string name="notif_action_open_admin">অ্যাডমিন খুলুন</string>
     <string name="notif_action_result_title">অ্যাকশন সম্পন্ন</string>
     <string name="notif_action_failed_title">অ্যাকশন ব্যর্থ হয়েছে</string>
+    <string name="notif_order_alert_multi_title">%1$dটি নতুন / নিশ্চিত অর্ডার</string>
+    <string name="notif_order_alert_multi_body">সবগুলো দেখতে ও সরাতে একবার ট্যাপ করুন • সর্বশেষ: %1$s</string>
+    <string name="notif_order_alert_single_hint">দেখতে ট্যাপ করুন • ট্যাপ না করলে থাকবে</string>
     <string name="verify_tab_review_queue">রিভিউ (%1$d)</string>
     <string name="verify_tab_unclaimed_sms">SMS (%1$d)</string>
     <string name="verify_tab_order_pay">অর্ডার (%1$d)</string>

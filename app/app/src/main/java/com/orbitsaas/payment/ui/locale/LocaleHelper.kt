@@ -27,19 +27,17 @@ object LocaleHelper {
         val hasExplicitChoice = prefs.getBoolean(KEY_EXPLICIT_LANGUAGE, false)
         val saved = prefs.getString(KEY_APP_LANGUAGE, null)?.trim()?.lowercase(Locale.US)
 
-        val targetTag = if (hasExplicitChoice && (saved == LANG_BANGLA || saved == LANG_ENGLISH || saved == LANG_SYSTEM)) {
+        val targetTag = if (hasExplicitChoice && (saved == LANG_BANGLA || saved == LANG_ENGLISH)) {
             saved
         } else {
-            detectPreferredCountryLanguage(context)
+            LANG_BANGLA
         }
 
-        if (targetTag != LANG_SYSTEM) {
-            prefs.edit().putString(KEY_APP_LANGUAGE, targetTag).apply()
-            val currentLocales = AppCompatDelegate.getApplicationLocales()
-            val currentTags = currentLocales.toLanguageTags().lowercase(Locale.US)
-            if (!currentTags.startsWith(targetTag)) {
-                AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(targetTag))
-            }
+        prefs.edit().putString(KEY_APP_LANGUAGE, targetTag).apply()
+        val currentLocales = AppCompatDelegate.getApplicationLocales()
+        val currentTags = currentLocales.toLanguageTags().lowercase(Locale.US)
+        if (!currentTags.startsWith(targetTag)) {
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(targetTag))
         }
     }
 
@@ -61,53 +59,37 @@ object LocaleHelper {
             netCountry == "BD" ||
             timeZoneId.equals("Asia/Dhaka", ignoreCase = true)
 
-        return if (isBangladesh) LANG_BANGLA else LANG_ENGLISH
+        return if (isBangladesh) LANG_BANGLA else LANG_BANGLA
     }
 
     fun setLanguage(context: Context, tag: String) {
         val normalized = when (tag.trim().lowercase(Locale.US)) {
-            LANG_BANGLA -> LANG_BANGLA
             LANG_ENGLISH -> LANG_ENGLISH
-            else -> LANG_SYSTEM
+            else -> LANG_BANGLA
         }
 
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_APP_LANGUAGE, normalized)
-            .putBoolean(KEY_EXPLICIT_LANGUAGE, normalized != LANG_SYSTEM)
+            .putBoolean(KEY_EXPLICIT_LANGUAGE, true)
             .apply()
 
-        val localeList = if (normalized == LANG_SYSTEM) {
-            LocaleListCompat.forLanguageTags(detectPreferredCountryLanguage(context))
-        } else {
-            LocaleListCompat.forLanguageTags(normalized)
-        }
-        AppCompatDelegate.setApplicationLocales(localeList)
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(normalized))
     }
 
     fun currentLanguage(context: Context): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(KEY_EXPLICIT_LANGUAGE, false)) {
-            return LANG_SYSTEM
-        }
-
         val appLocales = AppCompatDelegate.getApplicationLocales()
         if (!appLocales.isEmpty) {
             val tags = appLocales.toLanguageTags().lowercase(Locale.US)
-            return when {
-                tags.startsWith(LANG_BANGLA) -> LANG_BANGLA
-                tags.startsWith(LANG_ENGLISH) -> LANG_ENGLISH
-                else -> LANG_SYSTEM
-            }
+            return if (tags.startsWith(LANG_ENGLISH)) LANG_ENGLISH else LANG_BANGLA
         }
 
-        val saved = prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_APP_LANGUAGE, LANG_BANGLA)
             ?.trim()
             ?.lowercase(Locale.US)
-        return when (saved) {
-            LANG_BANGLA -> LANG_BANGLA
-            LANG_ENGLISH -> LANG_ENGLISH
-            else -> LANG_SYSTEM
-        }
+        return if (saved == LANG_ENGLISH) LANG_ENGLISH else LANG_BANGLA
     }
+
+    fun isBanglaActive(context: Context): Boolean = currentLanguage(context) == LANG_BANGLA
 }

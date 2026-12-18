@@ -88,6 +88,7 @@ import com.orbitsaas.payment.ui.components.ApproveIntentDialog
 import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
 import com.orbitsaas.payment.ui.components.FeedFilterState
 import com.orbitsaas.payment.ui.components.FilteredEmptyFeedCard
+import com.orbitsaas.payment.ui.components.LanguageTogglePill
 import com.orbitsaas.payment.ui.components.MediumTagChip
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.PaymentIntentCard
@@ -109,6 +110,7 @@ import com.orbitsaas.payment.ui.components.providerDisplayName
 import com.orbitsaas.payment.ui.components.rememberFeedFilterState
 import com.orbitsaas.payment.ui.components.resolvePaymentMediumLabel
 import com.orbitsaas.payment.ui.components.resolvePaymentProjectLabel
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusAmber
 import com.orbitsaas.payment.ui.theme.StatusGreen
@@ -288,42 +290,61 @@ fun DashboardScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 0. Quick Global Search Bar
+            // 0. Quick Global Search Bar + Language Toggle (right below Settings button)
             item {
-                val searchShape = RoundedCornerShape(14.dp)
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(searchShape)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, searchShape)
-                        .clickable(onClick = onSearchClick),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 1.dp,
-                    shape = searchShape
+                val context = LocalContext.current
+                var isBangla by remember { mutableStateOf(LocaleHelper.isBanglaActive(context)) }
+                val searchShape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(searchShape)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, searchShape)
+                            .clickable(onClick = onSearchClick),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 1.dp,
+                        shape = searchShape
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.search_bar_placeholder),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.search_bar_placeholder),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
+
+                    LanguageTogglePill(
+                        isBangla = isBangla,
+                        onSelectBangla = { wantBangla ->
+                            isBangla = wantBangla
+                            LocaleHelper.setLanguage(
+                                context,
+                                if (wantBangla) LocaleHelper.LANG_BANGLA else LocaleHelper.LANG_ENGLISH
+                            )
+                        }
+                    )
                 }
             }
             // Optional quiet 1-line setup warning only when preflight requires action

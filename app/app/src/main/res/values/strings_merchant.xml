@@ -127,6 +127,8 @@
     <string name="sim_pool_active_count">%1$d active</string>
     <string name="sim_pool_summary_desc">ORBIT balances incoming payments across your active SIMs so no personal number crosses the ৳2.5L safe / ৳3.0L monthly limit.</string>
     <string name="sim_pool_primary_badge">Primary</string>
+    <string name="sim_pool_primary_hint">Receive payments on this SIM first</string>
+    <string name="sim_pool_account_type_label">Account Type</string>
     <string name="sim_pool_used_this_month">Used: %1$s</string>
     <string name="sim_pool_limit_pair">%1$s safe / %2$s max</string>
     <string name="sim_pool_is_primary">Primary SIM</string>

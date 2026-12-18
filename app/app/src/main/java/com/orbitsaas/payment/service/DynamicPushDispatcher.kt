@@ -182,6 +182,35 @@ object DynamicPushDispatcher {
             return
         }
 
+        val isPersistentOrderOrConfirmedAlert = effectiveEvent in setOf(
+            "order.created",
+            "order.confirmed",
+            "order.action_required",
+            "payment.verified",
+            "payment.approved"
+        ) || paymentStatus == "VERIFIED"
+
+        if (isPersistentOrderOrConfirmedAlert) {
+            val refKey = when {
+                externalRefId.isNotBlank() -> "order_$externalRefId"
+                paymentIntentId.isNotBlank() -> "intent_$paymentIntentId"
+                trxId.isNotBlank() -> "trx_$trxId"
+                else -> "push_${System.currentTimeMillis()}"
+            }
+            val targetTab = if (effectiveEvent.startsWith("order.")) "orders" else "payments"
+            PersistentOrderAlertManager.recordAndShow(
+                context = appContext,
+                refKey = refKey,
+                title = resolvedTitle.ifBlank { appContext.getString(R.string.app_name) },
+                body = resolvedBody,
+                paymentIntentId = paymentIntentId,
+                externalRefId = externalRefId,
+                adminDeepLink = adminDeepLink,
+                targetTab = targetTab
+            )
+            return
+        }
+
         val (channelId, priority) = resolveChannelAndPriority(effectiveEvent, paymentStatus)
         val notificationId = ("orbit_push_${entityKey.ifBlank { System.currentTimeMillis().toString() }}_$effectiveEvent").hashCode()
 

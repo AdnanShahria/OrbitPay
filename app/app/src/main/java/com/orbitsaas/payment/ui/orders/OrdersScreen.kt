@@ -1,9 +1,13 @@
 package com.orbitsaas.payment.ui.orders
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,11 +16,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -28,8 +33,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingBag
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,9 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -49,11 +50,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +66,8 @@ import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.ui.EmptyOrdersStateCard
 import com.orbitsaas.payment.ui.OrdersLoadingCard
+import com.orbitsaas.payment.ui.components.CollapsibleChevronBadge
+import com.orbitsaas.payment.ui.components.CompactActionPillButton
 import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
 import com.orbitsaas.payment.ui.components.FeedFilterState
 import com.orbitsaas.payment.ui.components.FilteredEmptyFeedCard
@@ -70,6 +75,7 @@ import com.orbitsaas.payment.ui.components.MediumTagChip
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.ProjectTagChip
 import com.orbitsaas.payment.ui.components.SegmentedPillTabs
+import com.orbitsaas.payment.ui.components.SerialNumberBadge
 import com.orbitsaas.payment.ui.components.StatusPill
 import com.orbitsaas.payment.ui.components.TriggerTimeBadge
 import com.orbitsaas.payment.ui.components.filterAndSortFeedItems
@@ -223,9 +229,10 @@ fun OrdersScreen(
                         )
                     }
                 } else {
-                    items(dateFilteredOrders, key = { it.externalOrderId }) { order ->
+                    itemsIndexed(dateFilteredOrders, key = { _, it -> it.externalOrderId }) { index, order ->
                         MerchantOrderCard(
                             order = order,
+                            serialNumber = index + 1,
                             isActionInProgress = state.actionInProgressOrderId == order.externalOrderId,
                             onAction = { action -> onOrderAction(order.externalOrderId, action) }
                         )
@@ -240,11 +247,14 @@ fun OrdersScreen(
 @Composable
 private fun MerchantOrderCard(
     order: MerchantOrderDto,
+    serialNumber: Int,
     isActionInProgress: Boolean,
     onAction: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(16.dp)
+    var expanded by rememberSaveable(order.externalOrderId) { mutableStateOf(false) }
+
     val normalizedOrder = order.orderStatus.uppercase(Locale.US)
     val normalizedPay = order.paymentStatus.uppercase(Locale.US)
     val normalizedMethod = order.paymentMethod.uppercase(Locale.US)
@@ -299,201 +309,231 @@ private fun MerchantOrderCard(
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.outline, cardShape),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = cardShape
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            val isLink = isPaymentLinkOrder(order)
-            val triggerEpochMs = remember(order.createdAt) { parseIsoEpochMs(order.createdAt) }
+            // Compact Collapsible Header: Serial # + Headline + Amount + Chevron
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .clip(cardShape)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                        ProjectTagChip(projectName = proj)
-                    }
-                    MediumTagChip(
-                        label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
-                        icon = if (isLink) Icons.Default.Link else Icons.Default.ShoppingBag
-                    )
-                }
-                TriggerTimeBadge(epochMs = triggerEpochMs)
-            }
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
+                SerialNumberBadge(number = serialNumber)
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = headline,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        maxLines = if (expanded) 3 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val metaSubLine = listOfNotNull(subRef, placedTimeText).joinToString(" · ")
-                    if (metaSubLine.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(orderFg)
+                        )
                         Text(
-                            text = metaSubLine,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            text = listOfNotNull(localizedOrderStatus, localizedPayStatus).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+
                 Text(
                     text = formatBdtAmount(order.baseAmount),
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (normalizedPay == "PAID" || normalizedPay == "VERIFIED") OrbitSemanticColors.statusGreen else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
+
+                CollapsibleChevronBadge(expanded = expanded)
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatusPill(
-                    label = methodLabel,
-                    foreground = MaterialTheme.colorScheme.onSurface,
-                    background = MaterialTheme.colorScheme.surfaceVariant
-                )
-                StatusPill(label = localizedOrderStatus, foreground = orderFg, background = orderBg)
-                StatusPill(label = localizedPayStatus, foreground = payFg, background = payBg)
-            }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val isLink = isPaymentLinkOrder(order)
+                    val triggerEpochMs = remember(order.createdAt) { parseIsoEpochMs(order.createdAt) }
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
-            val customerSummary = listOfNotNull(
-                order.customerName?.takeIf { it.isNotBlank() && !it.trim().equals(headline, ignoreCase = true) },
-                order.customerPhone?.takeIf { it.isNotBlank() && !it.trim().equals(headline, ignoreCase = true) }
-            ).joinToString(" · ")
-            if (customerSummary.isNotBlank()) {
-                Text(
-                    text = customerSummary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            order.itemsSummary?.takeIf { it.isNotBlank() }?.let { items ->
-                Text(
-                    text = items,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            order.shippingAddress?.takeIf { it.isNotBlank() }?.let { addr ->
-                Text(
-                    text = addr,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
+                                ProjectTagChip(projectName = proj)
+                            }
+                            MediumTagChip(
+                                label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
+                                icon = if (isLink) Icons.Default.Link else Icons.Default.ShoppingBag
+                            )
+                        }
+                        TriggerTimeBadge(epochMs = triggerEpochMs)
+                    }
 
-            val isTerminal = normalizedOrder in setOf("CANCELLED", "DELIVERED", "COMPLETED")
-            if (!isTerminal) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val btnShape = RoundedCornerShape(12.dp)
-                    val isPending = normalizedOrder in setOf(
-                        "PENDING", "NEW", "PLACED", "UNCONFIRMED", "AWAITING_CONFIRMATION"
-                    )
-                    if (isPending) {
-                        Button(
-                            onClick = { onAction("CONFIRM") },
-                            enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.order_action_confirm))
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val metaSubLine = listOfNotNull(subRef, placedTimeText).joinToString(" · ")
+                        if (metaSubLine.isNotBlank()) {
+                            Text(
+                                text = metaSubLine,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    }
-                    if (showDeliveryActions && normalizedOrder !in setOf("READY_TO_SHIP", "SHIPPED")) {
-                        OutlinedButton(
-                            onClick = { onAction("READY_TO_SHIP") },
-                            enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.order_action_ready_to_ship))
+                            StatusPill(
+                                label = methodLabel,
+                                foreground = MaterialTheme.colorScheme.onSurface,
+                                background = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            StatusPill(label = localizedOrderStatus, foreground = orderFg, background = orderBg)
+                            StatusPill(label = localizedPayStatus, foreground = payFg, background = payBg)
                         }
-                    }
-                    if (showDeliveryActions && normalizedOrder != "SHIPPED") {
-                        OutlinedButton(
-                            onClick = { onAction("SHIP") },
-                            enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.order_action_mark_shipped))
+
+                        val customerSummary = listOfNotNull(
+                            order.customerName?.takeIf { it.isNotBlank() && !it.trim().equals(headline, ignoreCase = true) },
+                            order.customerPhone?.takeIf { it.isNotBlank() && !it.trim().equals(headline, ignoreCase = true) }
+                        ).joinToString(" · ")
+                        if (customerSummary.isNotBlank()) {
+                            Text(
+                                text = customerSummary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    }
-                    if (normalizedPay != "PAID") {
-                        Button(
-                            onClick = { onAction("MARK_PAID") },
-                            enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape
-                        ) {
-                            Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.order_action_mark_paid))
+                        order.itemsSummary?.takeIf { it.isNotBlank() }?.let { items ->
+                            Text(
+                                text = items,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    }
-                    if (normalizedOrder != "SHIPPED") {
-                        OutlinedButton(
-                            onClick = { onAction("CANCEL") },
-                            enabled = !isActionInProgress,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = btnShape,
-                            border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OrbitSemanticColors.statusRed)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.order_action_cancel))
+                        order.shippingAddress?.takeIf { it.isNotBlank() }?.let { addr ->
+                            Text(
+                                text = addr,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        val isTerminal = normalizedOrder in setOf("CANCELLED", "DELIVERED", "COMPLETED")
+                        if (!isTerminal) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val isPending = normalizedOrder in setOf(
+                                    "PENDING", "NEW", "PLACED", "UNCONFIRMED", "AWAITING_CONFIRMATION"
+                                )
+                                if (isPending) {
+                                    CompactActionPillButton(
+                                        label = stringResource(R.string.order_action_confirm),
+                                        icon = Icons.Default.Check,
+                                        filled = true,
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        borderColor = MaterialTheme.colorScheme.primary,
+                                        enabled = !isActionInProgress,
+                                        isLoading = isActionInProgress,
+                                        onClick = { onAction("CONFIRM") }
+                                    )
+                                }
+                                if (showDeliveryActions && normalizedOrder !in setOf("READY_TO_SHIP", "SHIPPED")) {
+                                    CompactActionPillButton(
+                                        label = stringResource(R.string.order_action_ready_to_ship),
+                                        icon = Icons.Default.Inventory2,
+                                        filled = false,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        borderColor = MaterialTheme.colorScheme.outline,
+                                        enabled = !isActionInProgress,
+                                        onClick = { onAction("READY_TO_SHIP") }
+                                    )
+                                }
+                                if (showDeliveryActions && normalizedOrder != "SHIPPED") {
+                                    CompactActionPillButton(
+                                        label = stringResource(R.string.order_action_mark_shipped),
+                                        icon = Icons.Default.LocalShipping,
+                                        filled = false,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        borderColor = MaterialTheme.colorScheme.outline,
+                                        enabled = !isActionInProgress,
+                                        onClick = { onAction("SHIP") }
+                                    )
+                                }
+                                if (normalizedPay != "PAID") {
+                                    CompactActionPillButton(
+                                        label = stringResource(R.string.order_action_mark_paid),
+                                        icon = Icons.Default.Payments,
+                                        filled = true,
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        borderColor = MaterialTheme.colorScheme.primary,
+                                        enabled = !isActionInProgress,
+                                        isLoading = isActionInProgress,
+                                        onClick = { onAction("MARK_PAID") }
+                                    )
+                                }
+                                if (normalizedOrder != "SHIPPED") {
+                                    CompactActionPillButton(
+                                        label = stringResource(R.string.order_action_cancel),
+                                        icon = Icons.Default.Close,
+                                        filled = false,
+                                        contentColor = OrbitSemanticColors.statusRed,
+                                        borderColor = StatusRed.copy(alpha = 0.45f),
+                                        enabled = !isActionInProgress,
+                                        onClick = { onAction("CANCEL") }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
             }
         }
     }

@@ -104,8 +104,13 @@
     <string name="verify_match_failed">ম্যানুয়াল ম্যাচ ব্যর্থ হয়েছে: %1$s</string>
 
     <!-- Diagnostics Screen -->
-    <string name="diag_title">সিস্টেম ডায়াগনস্টিকস</string>
-    <string name="diag_checklist_title">ক্যাপচার ও সিঙ্ক স্বাস্থ্য</string>
+    <string name="diag_title">সিস্টেমের অবস্থা</string>
+    <string name="diag_smart_all_good">সবকিছু সঠিকভাবে চলছে</string>
+    <string name="diag_smart_needs_attention">%1$dটি সেটিং ঠিক করা বাকি আছে</string>
+    <string name="diag_smart_summary_desc">SMS, নোটিফিকেশন ও ব্যাটারি অনুমতি চালু থাকলে পেমেন্ট স্বয়ংক্রিয়ভাবে যাচাই হয়।</string>
+    <string name="diag_smart_sim_section">সিম ও পেমেন্ট ওয়ালেট</string>
+    <string name="diag_smart_sync_section">সিঙ্ক ও ব্যাকগ্রাউন্ড তথ্য</string>
+    <string name="diag_checklist_title">প্রয়োজনীয় ফোনের অনুমতি</string>
     <string name="diag_check_sms_perms">এসএমএস ক্যাপচার অনুমতি</string>
     <string name="diag_check_sms_perms_ok">RECEIVE_SMS ও READ_SMS অনুমোদিত</string>
     <string name="diag_check_sms_perms_missing">MFS এসএমএস পড়তে ও ধরতে এই অনুমতি প্রয়োজন</string>

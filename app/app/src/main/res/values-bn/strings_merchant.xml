@@ -127,6 +127,8 @@
     <string name="sim_pool_active_count">%1$dটি সক্রিয়</string>
     <string name="sim_pool_summary_desc">কোনো একটি সিম যেন মাসে ৳২.৫ লাখ সেফ ও ৳৩.০ লাখ সর্বোচ্চ সীমা পার না করে, সেজন্য ORBIT স্বয়ংক্রিয়ভাবে সিম পরিবর্তন করে পেমেন্ট নেয়।</string>
     <string name="sim_pool_primary_badge">প্রধান সিম</string>
+    <string name="sim_pool_primary_hint">প্রথমে এই সিমে পেমেন্ট গ্রহণ করবে</string>
+    <string name="sim_pool_account_type_label">অ্যাকাউন্টের ধরন</string>
     <string name="sim_pool_used_this_month">এই মাসে এসেছে: %1$s</string>
     <string name="sim_pool_limit_pair">%1$s সেফ / %2$s সর্বোচ্চ</string>
     <string name="sim_pool_is_primary">প্রধান সিম</string>

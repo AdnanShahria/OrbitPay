@@ -201,6 +201,91 @@ class PreferencesManager(context: Context) {
             .apply()
     }
 
+    var pendingOrderAlertRefs: Set<String>
+        get() {
+            val raw = prefs.getString(KEY_PENDING_ORDER_ALERT_REFS, "") ?: ""
+            if (raw.isBlank()) return emptySet()
+            return raw.split("\n")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toCollection(LinkedHashSet())
+        }
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_REFS, value.joinToString("\n")).apply()
+        }
+
+    var pendingOrderAlertTitle: String
+        get() = prefs.getString(KEY_PENDING_ORDER_ALERT_TITLE, "") ?: ""
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_TITLE, value).apply()
+        }
+
+    var pendingOrderAlertBody: String
+        get() = prefs.getString(KEY_PENDING_ORDER_ALERT_BODY, "") ?: ""
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_BODY, value).apply()
+        }
+
+    var pendingOrderAlertIntentId: String
+        get() = prefs.getString(KEY_PENDING_ORDER_ALERT_INTENT_ID, "") ?: ""
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_INTENT_ID, value).apply()
+        }
+
+    var pendingOrderAlertRefId: String
+        get() = prefs.getString(KEY_PENDING_ORDER_ALERT_REF_ID, "") ?: ""
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_REF_ID, value).apply()
+        }
+
+    var pendingOrderAlertAdminLink: String
+        get() = prefs.getString(KEY_PENDING_ORDER_ALERT_ADMIN_LINK, "") ?: ""
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_ADMIN_LINK, value).apply()
+        }
+
+    var pendingOrderAlertTab: String
+        get() = prefs.getString(KEY_PENDING_ORDER_ALERT_TAB, "orders") ?: "orders"
+        private set(value) {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_TAB, value).apply()
+        }
+
+    fun recordPendingOrderAlert(
+        refKey: String,
+        title: String,
+        body: String,
+        paymentIntentId: String,
+        externalRefId: String,
+        adminDeepLink: String,
+        targetTab: String
+    ): Int {
+        val normalizedKey = refKey.trim().ifBlank { "order_${System.currentTimeMillis()}" }
+        val updated = pendingOrderAlertRefs.toMutableSet()
+        updated.add(normalizedKey)
+        prefs.edit()
+            .putString(KEY_PENDING_ORDER_ALERT_REFS, updated.joinToString("\n"))
+            .putString(KEY_PENDING_ORDER_ALERT_TITLE, title)
+            .putString(KEY_PENDING_ORDER_ALERT_BODY, body)
+            .putString(KEY_PENDING_ORDER_ALERT_INTENT_ID, paymentIntentId)
+            .putString(KEY_PENDING_ORDER_ALERT_REF_ID, externalRefId)
+            .putString(KEY_PENDING_ORDER_ALERT_ADMIN_LINK, adminDeepLink)
+            .putString(KEY_PENDING_ORDER_ALERT_TAB, targetTab)
+            .apply()
+        return updated.size
+    }
+
+    fun clearPendingOrderAlerts() {
+        prefs.edit()
+            .remove(KEY_PENDING_ORDER_ALERT_REFS)
+            .remove(KEY_PENDING_ORDER_ALERT_TITLE)
+            .remove(KEY_PENDING_ORDER_ALERT_BODY)
+            .remove(KEY_PENDING_ORDER_ALERT_INTENT_ID)
+            .remove(KEY_PENDING_ORDER_ALERT_REF_ID)
+            .remove(KEY_PENDING_ORDER_ALERT_ADMIN_LINK)
+            .remove(KEY_PENDING_ORDER_ALERT_TAB)
+            .apply()
+    }
+
     var isDarkTheme: Boolean
         get() = prefs.getBoolean(KEY_IS_DARK_THEME, false)
         set(value) {
@@ -394,6 +479,13 @@ class PreferencesManager(context: Context) {
         private const val KEY_PENDING_INSTALL_VERSION_CODE = "pending_install_version_code"
         private const val KEY_PENDING_INSTALL_REQUESTED_AT = "pending_install_requested_at"
         private const val KEY_PENDING_INSTALL_RELEASE_JSON = "pending_install_release_json"
+        private const val KEY_PENDING_ORDER_ALERT_REFS = "pending_order_alert_refs"
+        private const val KEY_PENDING_ORDER_ALERT_TITLE = "pending_order_alert_title"
+        private const val KEY_PENDING_ORDER_ALERT_BODY = "pending_order_alert_body"
+        private const val KEY_PENDING_ORDER_ALERT_INTENT_ID = "pending_order_alert_intent_id"
+        private const val KEY_PENDING_ORDER_ALERT_REF_ID = "pending_order_alert_ref_id"
+        private const val KEY_PENDING_ORDER_ALERT_ADMIN_LINK = "pending_order_alert_admin_link"
+        private const val KEY_PENDING_ORDER_ALERT_TAB = "pending_order_alert_tab"
         private const val KEY_IS_DARK_THEME = "is_dark_theme"
         private const val KEY_EXTRA_TRUSTED_SENDERS = "extra_trusted_senders"
         private const val KEY_LAST_INBOX_SCAN_AT = "last_inbox_scan_at"

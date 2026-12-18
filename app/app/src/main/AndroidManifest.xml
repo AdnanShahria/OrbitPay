@@ -146,6 +146,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Persistent Order Alert Re-Post Receiver (until tapped) -->
+        <receiver
+            android:name=".service.OrderAlertReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.orbitsaas.payment.action.REPOST_ORDER_ALERT" />
+            </intent-filter>
+        </receiver>
+
         <!-- Home Screen Pending Payments Widget -->
         <receiver
             android:name=".widget.PendingPaymentsWidgetProvider"

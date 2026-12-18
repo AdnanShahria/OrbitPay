@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,13 +24,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -46,10 +51,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -57,7 +59,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -79,10 +80,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -96,15 +99,19 @@ import androidx.compose.ui.unit.dp
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.remote.MerchantProjectDto
 import com.orbitsaas.payment.data.remote.PaymentLinkDto
+import com.orbitsaas.payment.ui.components.CollapsibleChevronBadge
+import com.orbitsaas.payment.ui.components.CompactActionPillButton
 import com.orbitsaas.payment.ui.components.MediumTagChip
 import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.ProjectTagChip
 import com.orbitsaas.payment.ui.components.SegmentedPillTabs
+import com.orbitsaas.payment.ui.components.SerialNumberBadge
 import com.orbitsaas.payment.ui.components.StatusPill
 import com.orbitsaas.payment.ui.components.formatBdtAmount
 import com.orbitsaas.payment.ui.components.verticalDisplayName
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusGrayBg
+import com.orbitsaas.payment.ui.theme.StatusGreen
 import com.orbitsaas.payment.ui.theme.StatusGreenBg
 import com.orbitsaas.payment.ui.theme.StatusRed
 import com.orbitsaas.payment.ui.viewmodel.DashboardUiState
@@ -351,10 +358,11 @@ fun PaymentLinksScreen(
                         EmptyLinksCard(onCreateClick = { showCreateSheet = true })
                     }
                 } else {
-                    items(filteredLinks, key = { it.id }) { link ->
+                    itemsIndexed(filteredLinks, key = { _, it -> it.id }) { index, link ->
                         val shareUrl = resolveLinkShareUrl(state.serverUrl, link)
                         PaymentLinkCard(
                             link = link,
+                            serialNumber = index + 1,
                             fallbackProjectName = state.storeName.ifBlank { stringResource(R.string.app_name) },
                             shareUrl = shareUrl,
                             isMutating = state.isLinkMutating,
@@ -520,6 +528,7 @@ private fun resolveLinkShareUrl(serverUrl: String, link: PaymentLinkDto): String
 @Composable
 private fun PaymentLinkCard(
     link: PaymentLinkDto,
+    serialNumber: Int,
     fallbackProjectName: String,
     shareUrl: String,
     isMutating: Boolean,
@@ -529,7 +538,9 @@ private fun PaymentLinkCard(
     onToggleActive: (Boolean) -> Unit,
     onDeleteClick: () -> Unit
 ) {
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(16.dp)
+    var expanded by rememberSaveable(link.id) { mutableStateOf(false) }
+
     val amountLabel = when (link.amountType.uppercase(Locale.US)) {
         "FIXED" -> link.fixedAmount?.let { formatBdtAmount(it) } ?: stringResource(R.string.links_fixed_amount)
         else -> {
@@ -544,201 +555,217 @@ private fun PaymentLinkCard(
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.outline, cardShape),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = cardShape
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Compact Collapsible Header: Serial # + Title + Amount + Chevron
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .clip(cardShape)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FlowRow(
+                SerialNumberBadge(number = serialNumber)
+
+                Column(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    ProjectTagChip(
-                        projectName = link.projectName?.takeIf { it.isNotBlank() } ?: fallbackProjectName
-                    )
-                    MediumTagChip(
-                        label = verticalDisplayName(link.vertical),
-                        icon = Icons.Default.Category
-                    )
-                }
-
-                Spacer(modifier = Modifier.size(8.dp))
-
-                Switch(
-                    checked = link.isActive,
-                    onCheckedChange = onToggleActive,
-                    enabled = !isMutating,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary
-                    )
-                )
-            }
-
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = link.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!link.description.isNullOrBlank()) {
-                            Text(
-                                text = link.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.size(10.dp))
-
                     Text(
-                        text = amountLabel,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = link.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (expanded) 3 else 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StatusPill(
-                        label = if (link.isActive) stringResource(R.string.links_status_active) else stringResource(R.string.links_status_paused),
-                        foreground = if (link.isActive) OrbitSemanticColors.statusGreen else OrbitSemanticColors.statusGray,
-                        background = if (link.isActive) StatusGreenBg else StatusGrayBg
-                    )
-                    StatusPill(
-                        label = stringResource(R.string.links_used_count, link.usedCount),
-                        foreground = MaterialTheme.colorScheme.onSurfaceVariant,
-                        background = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    link.verificationMode?.takeIf { it.isNotBlank() }?.let { mode ->
-                        StatusPill(
-                            label = mode.replace("_", " "),
-                            foreground = MaterialTheme.colorScheme.onSurface,
-                            background = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    }
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                        .clickable(onClick = onCopy),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (link.isActive) StatusGreen else MaterialTheme.colorScheme.outlineVariant
+                                )
+                        )
                         Text(
-                            text = shareUrl,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = link.projectName?.takeIf { it.isNotBlank() } ?: fallbackProjectName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onCopy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(stringResource(R.string.links_copy), style = MaterialTheme.typography.labelLarge)
-                    }
+                Text(
+                    text = amountLabel,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = if (link.isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
 
-                    OutlinedButton(
-                        onClick = onShare,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(stringResource(R.string.links_share), style = MaterialTheme.typography.labelLarge)
-                    }
+                CollapsibleChevronBadge(expanded = expanded)
+            }
 
-                    IconButton(
-                        onClick = onEditClick,
-                        enabled = !isMutating,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = stringResource(R.string.sim_pool_edit_button),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
-                    IconButton(
-                        onClick = onDeleteClick,
-                        enabled = !isMutating,
-                        modifier = Modifier.size(48.dp)
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = stringResource(R.string.links_delete_confirm),
-                            tint = OrbitSemanticColors.statusRed
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FlowRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ProjectTagChip(
+                                    projectName = link.projectName?.takeIf { it.isNotBlank() } ?: fallbackProjectName
+                                )
+                                MediumTagChip(
+                                    label = verticalDisplayName(link.vertical),
+                                    icon = Icons.Default.Category
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.size(8.dp))
+
+                            Switch(
+                                checked = link.isActive,
+                                onCheckedChange = onToggleActive,
+                                enabled = !isMutating,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                                )
+                            )
+                        }
+
+                        if (!link.description.isNullOrBlank()) {
+                            Text(
+                                text = link.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatusPill(
+                                label = if (link.isActive) stringResource(R.string.links_status_active) else stringResource(R.string.links_status_paused),
+                                foreground = if (link.isActive) OrbitSemanticColors.statusGreen else OrbitSemanticColors.statusGray,
+                                background = if (link.isActive) StatusGreenBg else StatusGrayBg
+                            )
+                            StatusPill(
+                                label = stringResource(R.string.links_used_count, link.usedCount),
+                                foreground = MaterialTheme.colorScheme.onSurfaceVariant,
+                                background = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            link.verificationMode?.takeIf { it.isNotBlank() }?.let { mode ->
+                                StatusPill(
+                                    label = mode.replace("_", " "),
+                                    foreground = MaterialTheme.colorScheme.onSurface,
+                                    background = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                                .clickable(onClick = onCopy),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = shareUrl,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        // Compact Single-Row Action Bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CompactActionPillButton(
+                                label = stringResource(R.string.links_copy),
+                                icon = Icons.Default.ContentCopy,
+                                filled = true,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                borderColor = MaterialTheme.colorScheme.primary,
+                                onClick = onCopy
+                            )
+                            CompactActionPillButton(
+                                label = stringResource(R.string.links_share),
+                                icon = Icons.Default.Share,
+                                filled = false,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                                onClick = onShare
+                            )
+                            CompactActionPillButton(
+                                label = stringResource(R.string.sim_pool_edit_button),
+                                icon = Icons.Default.Edit,
+                                filled = false,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                                enabled = !isMutating,
+                                onClick = onEditClick
+                            )
+                            CompactActionPillButton(
+                                label = stringResource(R.string.links_delete_confirm),
+                                icon = Icons.Default.DeleteOutline,
+                                filled = false,
+                                contentColor = OrbitSemanticColors.statusRed,
+                                borderColor = StatusRed.copy(alpha = 0.45f),
+                                enabled = !isMutating,
+                                onClick = onDeleteClick
+                            )
+                        }
                     }
                 }
             }
@@ -848,10 +875,6 @@ private fun PaymentLinkFormSheet(
     }
     var returnUrlText by remember(existingLink?.id) { mutableStateOf(existingLink?.returnUrl.orEmpty()) }
     var showMoreOptions by remember(existingLink?.id) { mutableStateOf(false) }
-
-    var projectDropdownExpanded by remember { mutableStateOf(false) }
-    var verticalDropdownExpanded by remember { mutableStateOf(false) }
-    var verModeDropdownExpanded by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val titleRequiredError = stringResource(R.string.links_error_title_required)
@@ -866,19 +889,7 @@ private fun PaymentLinkFormSheet(
         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
     )
 
-    val selectedProject = remember(selectedProjectId, projects) {
-        projects.firstOrNull { it.id == selectedProjectId }
-    }
     val merchantDefaultLabel = stringResource(R.string.links_project_merchant_default)
-    val selectedProjectLabel = selectedProject?.let { proj ->
-        val simHint = if (proj.walletSelectionMode.equals("SPECIFIC", ignoreCase = true)) {
-            stringResource(R.string.links_project_specific_sims, proj.walletIds.size)
-        } else {
-            stringResource(R.string.links_project_common_sims)
-        }
-        "${proj.name} · $simHint"
-    } ?: merchantDefaultLabel
-
     val baseOrigin = serverUrl.trim().ifBlank { "https://payment.orbitsaas.cloud" }.removeSuffix("/")
     val previewSlug = slugText.trim().ifBlank {
         title.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "your-slug" }
@@ -890,180 +901,140 @@ private fun PaymentLinkFormSheet(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            text = stringResource(if (existingLink == null) R.string.links_create_title else R.string.links_edit_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, fieldShape),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = fieldShape
+        // Sheet Header with Icon + Close
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(if (existingLink == null) R.string.links_create_title else R.string.links_edit_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "$baseOrigin/${storeName.ifBlank { "store" }.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-")}/$previewSlug",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Link,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "$baseOrigin/${storeName.ifBlank { "store" }.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-")}/$previewSlug",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.common_close),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // 1. Project Dropdown (Receive Payment Under Project)
-        ExposedDropdownMenuBox(
-            expanded = projectDropdownExpanded,
-            onExpandedChange = { projectDropdownExpanded = !projectDropdownExpanded },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedTextField(
-                value = selectedProjectLabel,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(stringResource(R.string.links_field_project)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.FolderOpen,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                trailingIcon = {
-                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = projectDropdownExpanded)
-                },
-                shape = fieldShape,
-                colors = fieldColors,
-                singleLine = true,
-                modifier = Modifier
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    .fillMaxWidth()
+        // 1. Smooth Project / SIM Pool Selector Cards (Merchant Default vs Specific Projects)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.links_field_project),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
 
-            ExposedDropdownMenu(
-                expanded = projectDropdownExpanded,
-                onDismissRequest = { projectDropdownExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surface
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, fieldShape),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = fieldShape
             ) {
-                DropdownMenuItem(
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = merchantDefaultLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = storeName.ifBlank { stringResource(R.string.app_name) },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    onClick = {
-                        selectedProjectId = null
-                        projectDropdownExpanded = false
-                    }
-                )
-                projects.forEach { proj ->
-                    val simHint = if (proj.walletSelectionMode.equals("SPECIFIC", ignoreCase = true)) {
-                        stringResource(R.string.links_project_specific_sims, proj.walletIds.size)
-                    } else {
-                        stringResource(R.string.links_project_common_sims)
-                    }
-                    val modeHint = if (proj.accountMode.equals("STANDALONE", ignoreCase = true)) {
-                        stringResource(R.string.links_project_mode_standalone)
-                    } else {
-                        stringResource(R.string.links_project_mode_connected)
-                    }
-                    DropdownMenuItem(
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = proj.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "$simHint · $modeHint",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        onClick = {
-                            selectedProjectId = proj.id
-                            projectDropdownExpanded = false
-                        }
+                Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ProjectSelectorOptionRow(
+                        title = merchantDefaultLabel,
+                        subtitle = storeName.ifBlank { stringResource(R.string.app_name) },
+                        selected = selectedProjectId == null,
+                        onClick = { selectedProjectId = null }
                     )
+
+                    projects.forEach { proj ->
+                        val simHint = if (proj.walletSelectionMode.equals("SPECIFIC", ignoreCase = true)) {
+                            stringResource(R.string.links_project_specific_sims, proj.walletIds.size)
+                        } else {
+                            stringResource(R.string.links_project_common_sims)
+                        }
+                        val modeHint = if (proj.accountMode.equals("STANDALONE", ignoreCase = true)) {
+                            stringResource(R.string.links_project_mode_standalone)
+                        } else {
+                            stringResource(R.string.links_project_mode_connected)
+                        }
+                        ProjectSelectorOptionRow(
+                            title = proj.name,
+                            subtitle = "$simHint · $modeHint",
+                            selected = selectedProjectId == proj.id,
+                            onClick = { selectedProjectId = proj.id }
+                        )
+                    }
                 }
             }
         }
 
-        // 2. Payment Type / Category Dropdown (Personal/Custom, Corporate/B2B, E-Commerce, Course, etc.)
-        ExposedDropdownMenuBox(
-            expanded = verticalDropdownExpanded,
-            onExpandedChange = { verticalDropdownExpanded = !verticalDropdownExpanded },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedTextField(
-                value = verticalDisplayName(selectedVertical),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(stringResource(R.string.links_field_category)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Category,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                trailingIcon = {
-                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = verticalDropdownExpanded)
-                },
-                shape = fieldShape,
-                colors = fieldColors,
-                singleLine = true,
-                modifier = Modifier
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    .fillMaxWidth()
+        // 2. Smooth Horizontal Category Pills
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.links_field_category),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
-
-            ExposedDropdownMenu(
-                expanded = verticalDropdownExpanded,
-                onDismissRequest = { verticalDropdownExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surface
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LINK_VERTICAL_KEYS.forEach { key ->
-                    DropdownMenuItem(
-                        text = {
+                items(LINK_VERTICAL_KEYS, key = { it }) { key ->
+                    val selected = selectedVertical == key
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectedVertical = key },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        label = {
                             Text(
                                 text = verticalDisplayName(key),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (selectedVertical == key) FontWeight.SemiBold else FontWeight.Normal
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             )
                         },
-                        onClick = {
-                            selectedVertical = key
-                            verticalDropdownExpanded = false
-                        }
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     )
                 }
             }
@@ -1145,7 +1116,7 @@ private fun PaymentLinkFormSheet(
             }
         }
 
-        // Collapsible More Options (Verification Mode, Custom Slug, Max Uses, Return URL)
+        // Collapsible More Options (Verification Mode Pills, Custom Slug, Max Uses, Return URL)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1182,50 +1153,29 @@ private fun PaymentLinkFormSheet(
                             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ExposedDropdownMenuBox(
-                            expanded = verModeDropdownExpanded,
-                            onExpandedChange = { verModeDropdownExpanded = !verModeDropdownExpanded },
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = stringResource(R.string.links_field_verification_mode),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            val verModeLabel = when (selectedVerificationMode) {
-                                "AUTO" -> stringResource(R.string.links_ver_mode_auto)
-                                "PURE_MANUAL" -> stringResource(R.string.links_ver_mode_manual)
-                                else -> stringResource(R.string.links_ver_mode_default)
-                            }
-                            OutlinedTextField(
-                                value = verModeLabel,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text(stringResource(R.string.links_field_verification_mode)) },
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = verModeDropdownExpanded)
-                                },
-                                shape = fieldShape,
-                                colors = fieldColors,
-                                singleLine = true,
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(
-                                expanded = verModeDropdownExpanded,
-                                onDismissRequest = { verModeDropdownExpanded = false },
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                LINK_VERIFICATION_MODES.forEach { mode ->
-                                    val label = when (mode) {
-                                        "AUTO" -> stringResource(R.string.links_ver_mode_auto)
-                                        "PURE_MANUAL" -> stringResource(R.string.links_ver_mode_manual)
-                                        else -> stringResource(R.string.links_ver_mode_default)
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text(label) },
-                                        onClick = {
-                                            selectedVerificationMode = mode
-                                            verModeDropdownExpanded = false
-                                        }
-                                    )
+                            LINK_VERIFICATION_MODES.forEach { mode ->
+                                val label = when (mode) {
+                                    "AUTO" -> stringResource(R.string.links_ver_mode_auto)
+                                    "PURE_MANUAL" -> stringResource(R.string.links_ver_mode_manual)
+                                    else -> stringResource(R.string.links_ver_mode_default)
                                 }
+                                FilterChip(
+                                    selected = selectedVerificationMode == mode,
+                                    onClick = { selectedVerificationMode = mode },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                             }
                         }
 
@@ -1376,6 +1326,60 @@ private fun PaymentLinkFormSheet(
                         )
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectSelectorOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val rowShape = RoundedCornerShape(10.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .clickable(onClick = onClick),
+        shape = rowShape,
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.FolderOpen,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
