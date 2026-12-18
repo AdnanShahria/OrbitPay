@@ -352,6 +352,7 @@ function PublicLinkActiveCheckout({
     submitPayment,
     editSubmission,
     markVerified,
+    notifyReceiptReady,
     handlePollStateChange,
   } = useCheckout({
     sessionId,
@@ -417,6 +418,7 @@ function PublicLinkActiveCheckout({
               onEditSubmission={editSubmission}
               onStatusChange={handlePollStateChange}
               onVerified={markVerified}
+              onReceiptReady={notifyReceiptReady}
             />
           ) : (
             <CheckoutStepper

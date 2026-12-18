@@ -840,6 +840,7 @@ function EmbeddedCheckoutView({
     submitPayment,
     editSubmission,
     markVerified,
+    notifyReceiptReady,
     handlePollStateChange,
     emitClose,
     emitStepChanged,
@@ -873,6 +874,7 @@ function EmbeddedCheckoutView({
         onEditSubmission={editSubmission}
         onStatusChange={handlePollStateChange}
         onVerified={markVerified}
+        onReceiptReady={notifyReceiptReady}
         onClose={emitClose}
       />
     ) : (

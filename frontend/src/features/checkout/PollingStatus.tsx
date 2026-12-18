@@ -5,14 +5,12 @@ import { Spinner } from '@/components/base/spinner/spinner';
 import { toast } from '@/components/base/toast/toast';
 import { formatBDT, formatDate, MfsProvider, MFS_METADATA } from '@/shared/utils/format';
 import type { CheckoutPollStatus } from './useCheckout';
+import { OrbitReceiptPrinter } from './OrbitReceiptPrinter';
 import {
-  RiCheckboxCircleLine,
-  RiArrowRightLine,
   RiArrowRightUpLine,
   RiEditLine,
   RiErrorWarningLine,
   RiAdminLine,
-  RiPrinterLine,
 } from '@remixicon/react';
 
 export interface PollingStatusProps {
@@ -46,6 +44,7 @@ export interface PollingStatusProps {
     amount?: number;
   }) => void;
   onVerified: (trxId: string, amount: number, matchType?: string | null) => void;
+  onReceiptReady?: () => void;
   onClose?: () => void;
 }
 
@@ -97,105 +96,174 @@ function formatEscalationLabel(reason?: string | null): string {
 
 function buildPrintableInvoiceHtml(params: {
   invoiceNumber: string;
+  orderId: string;
   storeName: string;
   trxId: string;
   providerName: string;
   senderNumber: string;
   confirmedAtText: string;
   totalPaid: number;
+  baseAmount?: number;
 }): string {
   const {
     invoiceNumber,
+    orderId,
     storeName,
     trxId,
     providerName,
     senderNumber,
     confirmedAtText,
     totalPaid,
+    baseAmount,
   } = params;
+
+  const hasOffset =
+    typeof baseAmount === 'number' &&
+    baseAmount > 0 &&
+    Math.abs(totalPaid - baseAmount) >= 0.005;
+  const offsetDiff = hasOffset ? Math.abs(totalPaid - (baseAmount || 0)) : 0;
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(invoiceNumber)}</title>
+  <title>ORBIT PAY Receipt — ${escapeHtml(invoiceNumber)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      background: #fafafa;
-      color: #09090b;
+      font-family: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+      background: #091224;
+      color: #111827;
       padding: 32px 16px;
+      min-height: 100vh;
     }
-    .sheet {
-      max-width: 500px;
+    .printer-shell {
+      max-width: 380px;
       margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e4e4e7;
-      border-radius: 16px;
-      overflow: hidden;
     }
-    .header {
-      padding: 22px 24px;
-      border-bottom: 1px solid #e4e4e7;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
+    .paper {
+      position: relative;
+      background: #fcfcfa;
+      padding: 26px 22px 24px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
+      border-radius: 6px 6px 2px 2px;
     }
-    .brand { font-size: 16px; font-weight: 600; }
-    .sub { font-size: 12px; color: #71717a; margin-top: 2px; font-family: ui-monospace, monospace; }
-    .badge {
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: #ecfccb;
-      color: #3f6212;
-      font-size: 11px;
-      font-weight: 600;
+    .brand {
+      text-align: center;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      color: #0f172a;
+    }
+    .store {
+      text-align: center;
+      font-size: 10.5px;
+      letter-spacing: 0.14em;
       text-transform: uppercase;
+      color: #64748b;
+      margin-top: 4px;
     }
-    .hero {
-      padding: 20px 24px;
-      background: #f4f4f6;
-      border-bottom: 1px solid #e4e4e7;
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
+    .dash {
+      border-top: 1px dashed #cbd5e1;
+      margin: 14px 0;
     }
-    .hero-label { font-size: 12px; color: #71717a; font-weight: 500; }
-    .hero-amount { font-size: 26px; font-weight: 600; font-family: ui-monospace, monospace; }
-    .section { padding: 18px 24px; }
     .row {
       display: flex;
       justify-content: space-between;
-      gap: 16px;
-      padding: 8px 0;
-      font-size: 13px;
+      gap: 14px;
+      padding: 4px 0;
+      font-size: 11.5px;
+      line-height: 1.4;
     }
-    .row-label { color: #71717a; }
-    .row-val { color: #09090b; font-weight: 500; text-align: right; }
-    .mono { font-family: ui-monospace, monospace; }
+    .label { color: #64748b; flex-shrink: 0; }
+    .val { color: #0f172a; font-weight: 600; text-align: right; word-break: break-all; }
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+    }
+    .total-label { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #334155; }
+    .total-val { font-size: 22px; font-weight: 800; color: #020617; }
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      margin-top: 8px;
+    }
+    .status-ok { color: #047857; font-weight: 700; letter-spacing: 0.06em; }
+    .stamp {
+      position: absolute;
+      bottom: 44px;
+      left: 18px;
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      border: 2px solid rgba(37, 99, 235, 0.85);
+      padding: 3px;
+      transform: rotate(-13deg);
+      opacity: 0.9;
+      background: rgba(255, 255, 255, 0.65);
+    }
+    .stamp-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      border: 1px dashed rgba(37, 99, 235, 0.75);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #2563eb;
+      text-align: center;
+    }
+    .stamp-top { font-size: 6px; font-weight: 700; letter-spacing: 0.14em; }
+    .stamp-mid { font-size: 13px; font-weight: 800; letter-spacing: 0.14em; margin: 2px 0; }
+    .stamp-bot { font-size: 6px; font-weight: 600; }
+    .footer-note {
+      text-align: center;
+      font-size: 10px;
+      color: #64748b;
+      margin-top: 14px;
+    }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .paper { box-shadow: none; border: 1px solid #e2e8f0; }
+    }
   </style>
 </head>
 <body>
-  <div class="sheet">
-    <div class="header">
-      <div>
-        <div class="brand">${escapeHtml(storeName)}</div>
-        <div class="sub">${escapeHtml(invoiceNumber)}</div>
+  <div class="printer-shell">
+    <div class="paper">
+      <div class="brand">ORBIT PAY</div>
+      <div class="store">${escapeHtml(storeName)}</div>
+      <div class="dash"></div>
+      <div class="row"><span class="label">RECEIPT</span><span class="val">${escapeHtml(orderId || invoiceNumber)}</span></div>
+      <div class="row"><span class="label">DATE</span><span class="val">${escapeHtml(confirmedAtText)}</span></div>
+      <div class="row"><span class="label">METHOD</span><span class="val">${escapeHtml(providerName)}</span></div>
+      ${trxId ? `<div class="row"><span class="label">TRX ID</span><span class="val">${escapeHtml(trxId)}</span></div>` : ''}
+      ${senderNumber ? `<div class="row"><span class="label">SENDER</span><span class="val">${escapeHtml(senderNumber)}</span></div>` : ''}
+      ${hasOffset ? `<div class="row"><span class="label">SUBTOTAL</span><span class="val">${escapeHtml(formatBDT(baseAmount!))}</span></div>` : ''}
+      ${hasOffset ? `<div class="row"><span class="label">VERIFY OFFSET</span><span class="val">+${escapeHtml(formatBDT(offsetDiff))}</span></div>` : ''}
+      <div class="dash"></div>
+      <div class="total-row">
+        <span class="total-label">TOTAL</span>
+        <span class="total-val">${escapeHtml(formatBDT(totalPaid))}</span>
       </div>
-      <span class="badge">Verified</span>
-    </div>
-    <div class="hero">
-      <span class="hero-label">Amount Paid</span>
-      <span class="hero-amount">${escapeHtml(formatBDT(totalPaid))}</span>
-    </div>
-    <div class="section">
-      <div class="row"><span class="row-label">Method</span><span class="row-val">${escapeHtml(providerName)}</span></div>
-      ${trxId ? `<div class="row"><span class="row-label">Transaction ID</span><span class="row-val mono">${escapeHtml(trxId)}</span></div>` : ''}
-      ${senderNumber ? `<div class="row"><span class="row-label">Mobile Number</span><span class="row-val mono">${escapeHtml(senderNumber)}</span></div>` : ''}
-      <div class="row"><span class="row-label">Time</span><span class="row-val">${escapeHtml(confirmedAtText)}</span></div>
+      <div class="status-row">
+        <span class="label">STATUS</span>
+        <span class="status-ok">APPROVED &bull; VERIFIED</span>
+      </div>
+      <div class="stamp">
+        <div class="stamp-inner">
+          <span class="stamp-top">ORBIT PAY</span>
+          <span class="stamp-mid">PAID</span>
+          <span class="stamp-bot">VERIFIED</span>
+        </div>
+      </div>
+      <div class="dash"></div>
+      <div class="footer-note">Thank you for paying with ORBIT Pay</div>
     </div>
   </div>
 </body>
@@ -212,6 +280,8 @@ export function PollingStatus({
   wsToken = null,
   deviceOnline: _deviceOnline = true,
   storeName,
+  baseAmount,
+  offsetCents,
   initialVerified = false,
   initialStatus = 'PENDING_VERIFICATION',
   initialEscalationReason = null,
@@ -222,6 +292,7 @@ export function PollingStatus({
   onEditSubmission,
   onStatusChange,
   onVerified,
+  onReceiptReady,
   onClose,
 }: PollingStatusProps) {
   const [pollStatus, setPollStatus] = useState<CheckoutPollStatus>(
@@ -515,12 +586,14 @@ export function PollingStatus({
 
     const html = buildPrintableInvoiceHtml({
       invoiceNumber,
+      orderId,
       storeName: resolvedStore,
       trxId,
       providerName: meta.name,
       senderNumber,
       confirmedAtText: formatDate(confirmedAt),
       totalPaid: verifiedAmount,
+      baseAmount,
     });
 
     const popup = window.open('', '_blank', 'width=720,height=840');
@@ -554,76 +627,32 @@ export function PollingStatus({
 
   if (pollStatus === 'VERIFIED') {
     const hasPrimaryContinue = Boolean(onClose || returnUrl);
+    const continueLabel = returnUrl && !onClose ? 'Continue' : 'Done';
 
     return (
-      <div className="orbit-step-enter py-3 flex flex-col items-center text-center space-y-5">
-        <div className="size-14 rounded-full bg-notification-success-background text-notification-success-foreground flex items-center justify-center">
-          <RiCheckboxCircleLine className="size-8" aria-hidden />
-        </div>
-
-        <div className="space-y-1">
-          <h3 className="text-title-2-medium text-text-primary">Payment verified</h3>
-          <p className="text-body-regular text-text-secondary">
-            Your {meta.name} payment has been confirmed.
-          </p>
-        </div>
-
-        <div className="w-full p-4 rounded-2xl bg-background-secondary-default border border-border-button-default text-start space-y-2.5">
-          <div className="flex items-center justify-between gap-4 pb-2.5 border-b border-separator-border">
-            <span className="text-caption-1-medium text-text-tertiary">Amount paid</span>
-            <span className="text-title-2-medium text-text-primary font-mono tnum">
-              {formatBDT(verifiedAmount)}
-            </span>
-          </div>
-
-          <div className="divide-y divide-separator-border/50 text-caption-1-regular">
-            <div className="flex items-center justify-between gap-4 py-1.5">
-              <span className="text-text-tertiary">Method</span>
-              <span className="text-text-primary font-medium">{meta.name}</span>
-            </div>
-            {trxId && (
-              <div className="flex items-center justify-between gap-4 py-1.5">
-                <span className="text-text-tertiary">Transaction ID</span>
-                <span className="font-mono text-caption-1-medium text-text-primary">{trxId}</span>
-              </div>
-            )}
-            {senderNumber && (
-              <div className="flex items-center justify-between gap-4 py-1.5">
-                <span className="text-text-tertiary">Mobile number</span>
-                <span className="font-mono text-text-secondary tnum">{senderNumber}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="w-full flex flex-col sm:flex-row items-center gap-2.5">
-          <Button
-            variant="secondary"
-            size="medium"
-            onClick={handleSaveReceipt}
-            leadingIcon={RiPrinterLine}
-            className="w-full sm:w-auto min-h-11"
-          >
-            Save Receipt
-          </Button>
-          {hasPrimaryContinue && (
-            <Button
-              variant="primary"
-              size="medium"
-              onClick={handleContinue}
-              trailingIcon={RiArrowRightLine}
-              className="w-full sm:flex-1 min-h-11"
-            >
-              Continue
-            </Button>
-          )}
-        </div>
+      <div className="orbit-step-enter py-1 flex flex-col items-center space-y-3">
+        <OrbitReceiptPrinter
+          orderId={orderId}
+          storeName={storeName}
+          amount={verifiedAmount}
+          baseAmount={baseAmount}
+          offsetCents={offsetCents}
+          providerName={meta.name}
+          trxId={trxId}
+          senderNumber={senderNumber}
+          confirmedAt={confirmedAt}
+          hasPrimaryContinue={hasPrimaryContinue}
+          continueLabel={continueLabel}
+          onSaveReceipt={handleSaveReceipt}
+          onContinue={handleContinue}
+          onPrintComplete={onReceiptReady}
+        />
 
         <a
           href="https://orbitsaas.cloud"
           target="_blank"
           rel="noopener noreferrer"
-          className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-separator-border bg-background-secondary-default/50 hover:bg-background-secondary-default text-caption-1-medium text-text-secondary hover:text-text-primary transition-colors"
+          className="w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl border border-separator-border bg-background-secondary-default/50 hover:bg-background-secondary-default text-caption-1-medium text-text-secondary hover:text-text-primary transition-colors"
         >
           <span className="truncate">Visit orbitsaas.cloud — Automated Payment System</span>
           <RiArrowRightUpLine className="size-4 shrink-0 text-foreground-icon-tertiary" aria-hidden />

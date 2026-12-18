@@ -289,6 +289,15 @@ export function useCheckout(config: CheckoutConfig) {
   const hasEmittedVerifiedRef = useRef(false);
   const lastPendingKeyRef = useRef<string | null>(null);
   const hasEmittedFailedRef = useRef(false);
+  const pendingVerifiedPayloadRef = useRef<{
+    orderId: string;
+    paymentIntentId?: string | null;
+    sessionId?: string | null;
+    trxId: string;
+    amount: number;
+    matchType?: string | null;
+  } | null>(null);
+  const verifiedEmitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     onSuccessRef.current = config.onSuccess;
@@ -337,6 +346,54 @@ export function useCheckout(config: CheckoutConfig) {
     },
     [targetOrigin],
   );
+
+  const clearVerifiedEmitTimer = useCallback(() => {
+    if (verifiedEmitTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(verifiedEmitTimerRef.current);
+      verifiedEmitTimerRef.current = null;
+    }
+  }, []);
+
+  const flushVerifiedEmit = useCallback(() => {
+    clearVerifiedEmitTimer();
+    const pending = pendingVerifiedPayloadRef.current;
+    if (!pending) return;
+    pendingVerifiedPayloadRef.current = null;
+    emitVerifiedOnce(pending);
+  }, [clearVerifiedEmitTimer, emitVerifiedOnce]);
+
+  const scheduleVerifiedEmit = useCallback(
+    (payload: {
+      orderId: string;
+      paymentIntentId?: string | null;
+      sessionId?: string | null;
+      trxId: string;
+      amount: number;
+      matchType?: string | null;
+    }) => {
+      if (hasEmittedVerifiedRef.current) return;
+      pendingVerifiedPayloadRef.current = payload;
+      clearVerifiedEmitTimer();
+      if (typeof window === 'undefined') {
+        flushVerifiedEmit();
+        return;
+      }
+      // Safety net so background tabs or skipped animations still notify the parent storefront.
+      verifiedEmitTimerRef.current = window.setTimeout(flushVerifiedEmit, 2600);
+    },
+    [clearVerifiedEmitTimer, flushVerifiedEmit],
+  );
+
+  const notifyReceiptReady = useCallback(() => {
+    if (!pendingVerifiedPayloadRef.current) return;
+    clearVerifiedEmitTimer();
+    if (typeof window === 'undefined') {
+      flushVerifiedEmit();
+      return;
+    }
+    // Brief beat after the PAID stamp lands so auto-redirecting storefronts let users see it.
+    verifiedEmitTimerRef.current = window.setTimeout(flushVerifiedEmit, 550);
+  }, [clearVerifiedEmitTimer, flushVerifiedEmit]);
 
   const emitPending = useCallback(
     (payload: {
@@ -403,6 +460,7 @@ export function useCheckout(config: CheckoutConfig) {
   );
 
   const emitClose = useCallback(() => {
+    flushVerifiedEmit();
     postParentMessage(
       {
         type: 'ORBIT_CHECKOUT_CLOSE',
@@ -413,7 +471,7 @@ export function useCheckout(config: CheckoutConfig) {
       },
       targetOrigin,
     );
-  }, [orderId, sessionId, targetOrigin]);
+  }, [flushVerifiedEmit, orderId, sessionId, targetOrigin]);
 
   const emitStepChanged = useCallback(
     (step: 1 | 2) => {
@@ -463,6 +521,8 @@ export function useCheckout(config: CheckoutConfig) {
   useEffect(() => {
     let isMounted = true;
     hasEmittedVerifiedRef.current = false;
+    pendingVerifiedPayloadRef.current = null;
+    clearVerifiedEmitTimer();
     lastPendingKeyRef.current = null;
     hasEmittedFailedRef.current = false;
 
@@ -599,7 +659,7 @@ export function useCheckout(config: CheckoutConfig) {
           });
           setPollingStatus('VERIFIED');
           setCurrentStep('SUCCESS');
-          emitVerifiedOnce({
+          scheduleVerifiedEmit({
             orderId: resolvedOrderId,
             paymentIntentId: data.paymentIntentId ?? null,
             sessionId: data.sessionId || config.sessionId || null,
@@ -661,6 +721,7 @@ export function useCheckout(config: CheckoutConfig) {
     hydrateOrCreate();
     return () => {
       isMounted = false;
+      flushVerifiedEmit();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.sessionId, config.sessionToken, config.merchantId, config.orderId, config.amount]);
@@ -881,7 +942,7 @@ export function useCheckout(config: CheckoutConfig) {
       });
       setPollingStatus('VERIFIED');
       setCurrentStep('SUCCESS');
-      emitVerifiedOnce({
+      scheduleVerifiedEmit({
         orderId,
         paymentIntentId,
         sessionId: sessionId ?? null,
@@ -890,7 +951,7 @@ export function useCheckout(config: CheckoutConfig) {
         matchType: matchType ?? null,
       });
     },
-    [emitVerifiedOnce, orderId, paymentIntentId, sessionId],
+    [orderId, paymentIntentId, scheduleVerifiedEmit, sessionId],
   );
 
   const handlePollStateChange = useCallback(
@@ -1017,6 +1078,7 @@ export function useCheckout(config: CheckoutConfig) {
     submitPayment,
     editSubmission,
     markVerified,
+    notifyReceiptReady,
     handlePollStateChange,
     emitClose,
     emitStepChanged,

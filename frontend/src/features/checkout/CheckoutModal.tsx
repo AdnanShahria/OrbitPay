@@ -63,6 +63,7 @@ export function CheckoutModal({ isOpen, onClose, config }: CheckoutModalProps) {
     submitPayment,
     editSubmission,
     markVerified,
+    notifyReceiptReady,
     handlePollStateChange,
     emitClose,
   } = useCheckout(config);
@@ -125,6 +126,7 @@ export function CheckoutModal({ isOpen, onClose, config }: CheckoutModalProps) {
               onEditSubmission={editSubmission}
               onStatusChange={handlePollStateChange}
               onVerified={markVerified}
+              onReceiptReady={notifyReceiptReady}
               onClose={handleClose}
             />
           ) : (
