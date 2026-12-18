@@ -17,6 +17,7 @@ import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.AppReleaseDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
+import com.orbitsaas.payment.data.remote.ReleaseChangelogEntryDto
 import com.orbitsaas.payment.ui.MainActivity
 import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -52,6 +54,9 @@ data class AppUpdateState(
     val status: UpdateStatus = UpdateStatus.IDLE,
     val release: AppReleaseDto? = null,
     val forceUpdate: Boolean = false,
+    val skippedVersionsCount: Int = 0,
+    val cumulativeReleaseNotes: String = "",
+    val changelogEntries: List<ReleaseChangelogEntryDto> = emptyList(),
     val downloadProgress: Float = 0f,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
@@ -84,7 +89,8 @@ object AppUpdateManager {
 
     private const val TAG = "AppUpdateManager"
     private const val UPDATES_DIR_NAME = "updates"
-    private const val MIN_AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
+    private const val MIN_AUTO_CHECK_INTERVAL_MS = 15 * 60 * 1000L
+    private const val INSTALL_FRESHNESS_TIMEOUT_MS = 4_500L
     private const val PENDING_INSTALL_TTL_MS = 15 * 60 * 1000L
     private const val UPDATE_NOTIFICATION_ID = 77401
 
@@ -157,11 +163,21 @@ object AppUpdateManager {
                 prefs.lastUpdateCheckAt = checkedAt
                 val release = data.release
 
-                if (!data.hasRelease || !data.updateAvailable || release == null) {
+                if (!data.hasRelease ||
+                    !data.updateAvailable ||
+                    release == null ||
+                    release.versionCode <= BuildConfig.VERSION_CODE
+                ) {
+                    withContext(Dispatchers.IO) {
+                        purgeCachedApksExcept(appContext, keepVersionCode = null)
+                    }
                     _state.value = _state.value.copy(
                         status = if (userInitiated) UpdateStatus.UP_TO_DATE else UpdateStatus.IDLE,
                         release = null,
                         forceUpdate = false,
+                        skippedVersionsCount = 0,
+                        cumulativeReleaseNotes = "",
+                        changelogEntries = emptyList(),
                         downloadProgress = 0f,
                         downloadedBytes = 0L,
                         totalBytes = 0L,
@@ -171,6 +187,22 @@ object AppUpdateManager {
                     return@onSuccess
                 }
 
+                val previousCandidateVersion = _state.value.release?.versionCode
+                val isSupersededByNewer = previousCandidateVersion != null &&
+                    release.versionCode > previousCandidateVersion
+                if (isSupersededByNewer) {
+                    prefs.clearPendingInstall()
+                }
+                withContext(Dispatchers.IO) {
+                    purgeCachedApksExcept(appContext, keepVersionCode = release.versionCode)
+                }
+
+                val resolvedChangelog = buildCumulativeChangelogText(
+                    latestNotes = release.releaseNotes,
+                    serverCumulativeNotes = data.cumulativeReleaseNotes,
+                    entries = data.changelogEntries
+                )
+
                 val existingApk = resolveApkFile(appContext, release.versionCode)
                 val cachedValid = withContext(Dispatchers.IO) {
                     existingApk.exists() &&
@@ -178,17 +210,26 @@ object AppUpdateManager {
                         computeSha256Hex(existingApk).equals(release.sha256, ignoreCase = true)
                 }
 
+                val nextDismissed = if (forceCheck || isSupersededByNewer) {
+                    null
+                } else {
+                    _state.value.dismissedVersionCode
+                }
+
                 if (cachedValid) {
                     _state.value = _state.value.copy(
                         status = UpdateStatus.READY_TO_INSTALL,
                         release = release,
                         forceUpdate = data.forceUpdate,
+                        skippedVersionsCount = data.skippedVersionsCount.coerceAtLeast(0),
+                        cumulativeReleaseNotes = resolvedChangelog,
+                        changelogEntries = data.changelogEntries,
                         downloadProgress = 1f,
                         downloadedBytes = existingApk.length(),
                         totalBytes = existingApk.length(),
                         errorMessage = null,
                         lastCheckedAt = checkedAt,
-                        dismissedVersionCode = if (forceCheck) null else _state.value.dismissedVersionCode
+                        dismissedVersionCode = nextDismissed
                     )
                     if (!userInitiated) {
                         postUpdateReadyNotification(appContext, release, data.forceUpdate)
@@ -200,12 +241,15 @@ object AppUpdateManager {
                     status = UpdateStatus.AVAILABLE,
                     release = release,
                     forceUpdate = data.forceUpdate,
+                    skippedVersionsCount = data.skippedVersionsCount.coerceAtLeast(0),
+                    cumulativeReleaseNotes = resolvedChangelog,
+                    changelogEntries = data.changelogEntries,
                     downloadProgress = 0f,
                     downloadedBytes = 0L,
                     totalBytes = release.sizeBytes,
                     errorMessage = null,
                     lastCheckedAt = checkedAt,
-                    dismissedVersionCode = if (forceCheck) null else _state.value.dismissedVersionCode
+                    dismissedVersionCode = nextDismissed
                 )
 
                 if (autoDownload) {
@@ -265,6 +309,15 @@ object AppUpdateManager {
 
         val appContext = context.applicationContext
         downloadMutex.withLock {
+            if (target.versionCode <= BuildConfig.VERSION_CODE) {
+                return@withLock
+            }
+            val currentQueuedVersion = _state.value.release?.versionCode ?: 0
+            if (currentQueuedVersion > target.versionCode) {
+                Log.i(TAG, "Skipping download of superseded v${target.versionName}; newer build ($currentQueuedVersion) is active.")
+                return@withLock
+            }
+
             val updatesDir = File(appContext.cacheDir, UPDATES_DIR_NAME).apply { mkdirs() }
             val finalApk = resolveApkFile(appContext, target.versionCode)
             val tempApk = File(updatesDir, "${finalApk.name}.tmp")
@@ -275,6 +328,12 @@ object AppUpdateManager {
                     computeSha256Hex(finalApk).equals(target.sha256, ignoreCase = true)
             }
             if (alreadyValid) {
+                val supersededMidDownload = (_state.value.release?.versionCode ?: 0) > target.versionCode
+                if (supersededMidDownload) {
+                    withContext(Dispatchers.IO) { finalApk.delete() }
+                    return@withLock
+                }
+
                 _state.value = _state.value.copy(
                     status = UpdateStatus.READY_TO_INSTALL,
                     release = target,
@@ -302,6 +361,7 @@ object AppUpdateManager {
                     val request = Request.Builder()
                         .url(target.downloadUrl)
                         .header("User-Agent", "OrbitPay-Android/${BuildConfig.VERSION_NAME}")
+                        .header("Cache-Control", "no-cache")
                         .get()
                         .build()
 
@@ -374,6 +434,12 @@ object AppUpdateManager {
                             tempApk.delete()
                         }
                     }
+                }
+
+                val supersededMidDownload = (_state.value.release?.versionCode ?: 0) > target.versionCode
+                if (supersededMidDownload) {
+                    withContext(Dispatchers.IO) { finalApk.delete() }
+                    return@withLock
                 }
 
                 _state.value = _state.value.copy(
@@ -508,7 +574,17 @@ object AppUpdateManager {
 
     suspend fun installDownloadedUpdate(context: Context): Boolean {
         val appContext = context.applicationContext
-        val release = _state.value.release ?: return false
+        var release = _state.value.release ?: return false
+
+        // Always check if a newer release was published while this cached APK waited
+        // (e.g. device skipped from 1.0.2 to 1.0.29) so the user jumps directly to latest.
+        val newerRelease = refreshLatestIfSuperseded(appContext, release.versionCode)
+        if (newerRelease != null) {
+            if (_state.value.status != UpdateStatus.READY_TO_INSTALL) {
+                return false
+            }
+            release = _state.value.release ?: return false
+        }
 
         if (!canInstallPackages(appContext)) {
             openInstallPermissionSettings(appContext)
@@ -643,6 +719,98 @@ object AppUpdateManager {
             val updatesDir = File(context.applicationContext.cacheDir, UPDATES_DIR_NAME)
             if (updatesDir.exists()) {
                 updatesDir.listFiles()?.forEach { it.delete() }
+            }
+        }
+    }
+
+    private suspend fun refreshLatestIfSuperseded(
+        appContext: Context,
+        cachedVersionCode: Int
+    ): AppReleaseDto? {
+        val prefs = PreferencesManager(appContext)
+        val freshResult = withTimeoutOrNull(INSTALL_FRESHNESS_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+                OrbitApiClient(prefs).fetchLatestRelease(BuildConfig.VERSION_CODE)
+            }
+        } ?: return null
+
+        val data = freshResult.getOrNull() ?: return null
+        val serverRelease = data.release ?: return null
+        if (!data.hasRelease || !data.updateAvailable || serverRelease.versionCode <= cachedVersionCode) {
+            return null
+        }
+
+        Log.i(
+            TAG,
+            "Superseding cached build $cachedVersionCode with direct upgrade to v${serverRelease.versionName} (${serverRelease.versionCode})"
+        )
+        prefs.clearPendingInstall()
+        withContext(Dispatchers.IO) {
+            purgeCachedApksExcept(appContext, keepVersionCode = serverRelease.versionCode)
+        }
+        val resolvedChangelog = buildCumulativeChangelogText(
+            latestNotes = serverRelease.releaseNotes,
+            serverCumulativeNotes = data.cumulativeReleaseNotes,
+            entries = data.changelogEntries
+        )
+        _state.value = _state.value.copy(
+            status = UpdateStatus.AVAILABLE,
+            release = serverRelease,
+            forceUpdate = data.forceUpdate,
+            skippedVersionsCount = data.skippedVersionsCount.coerceAtLeast(0),
+            cumulativeReleaseNotes = resolvedChangelog,
+            changelogEntries = data.changelogEntries,
+            downloadProgress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = serverRelease.sizeBytes,
+            errorMessage = null,
+            lastCheckedAt = System.currentTimeMillis(),
+            dismissedVersionCode = null
+        )
+        downloadAndVerify(
+            context = appContext,
+            release = serverRelease,
+            forceUpdate = data.forceUpdate,
+            postNotificationOnReady = false
+        )
+        return serverRelease
+    }
+
+    internal fun isDirectUpgradeSuperseding(
+        currentCandidateVersionCode: Int?,
+        serverVersionCode: Int,
+        installedVersionCode: Int
+    ): Boolean {
+        if (serverVersionCode <= installedVersionCode) return false
+        return currentCandidateVersionCode == null || serverVersionCode > currentCandidateVersionCode
+    }
+
+    internal fun buildCumulativeChangelogText(
+        latestNotes: String,
+        serverCumulativeNotes: String,
+        entries: List<ReleaseChangelogEntryDto>
+    ): String {
+        val cleanServerCumulative = serverCumulativeNotes.trim()
+        if (cleanServerCumulative.isNotBlank()) return cleanServerCumulative
+        val formattedEntries = entries
+            .sortedByDescending { it.versionCode }
+            .filter { it.releaseNotes.isNotBlank() }
+            .map { "v${it.versionName}: ${it.releaseNotes.trim()}" }
+        if (formattedEntries.isNotEmpty()) {
+            return formattedEntries.joinToString("\n")
+        }
+        return latestNotes.trim()
+    }
+
+    private fun purgeCachedApksExcept(context: Context, keepVersionCode: Int?) {
+        runCatching {
+            val updatesDir = File(context.applicationContext.cacheDir, UPDATES_DIR_NAME)
+            if (!updatesDir.exists()) return
+            val keepName = keepVersionCode?.let { "orbit-pay-$it.apk" }
+            updatesDir.listFiles()?.forEach { child ->
+                if (child.name != keepName && (child.name.endsWith(".apk") || child.name.endsWith(".tmp"))) {
+                    child.delete()
+                }
             }
         }
     }

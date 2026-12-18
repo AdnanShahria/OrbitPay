@@ -530,6 +530,7 @@ class OrbitApiClient(
             val url = "$resolvedBaseUrl/api/v1/app/latest"
             val response: HttpResponse = client.get(url) {
                 header(HttpHeaders.UserAgent, USER_AGENT)
+                header(HttpHeaders.CacheControl, "no-cache, no-store")
                 parameter("currentVersionCode", currentVersionCode)
                 parameter("platform", "ANDROID")
             }

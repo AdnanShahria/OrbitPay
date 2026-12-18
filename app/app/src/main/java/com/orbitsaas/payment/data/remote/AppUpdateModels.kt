@@ -19,9 +19,23 @@ data class AppReleaseDto(
 )
 
 @Serializable
+data class ReleaseChangelogEntryDto(
+    val id: String = "",
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val mandatory: Boolean = false,
+    val releaseNotes: String = "",
+    val createdAt: String = ""
+)
+
+@Serializable
 data class LatestReleaseData(
     val hasRelease: Boolean = false,
     val updateAvailable: Boolean = false,
     val forceUpdate: Boolean = false,
+    val directLatestJump: Boolean = false,
+    val skippedVersionsCount: Int = 0,
+    val cumulativeReleaseNotes: String = "",
+    val changelogEntries: List<ReleaseChangelogEntryDto> = emptyList(),
     val release: AppReleaseDto? = null
 )

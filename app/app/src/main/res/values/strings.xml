@@ -425,4 +425,5 @@
     <string name="update_err_download_failed">Failed to download update</string>
     <string name="update_err_cached_missing">Cached APK missing. Please download again.</string>
     <string name="update_err_installer_launch">Unable to launch Android installer</string>
+    <string name="update_direct_latest_badge">Direct upgrade to latest • skips %1$d older updates</string>
 </resources>

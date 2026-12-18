@@ -60,6 +60,8 @@ appPublicRoutes.get('/latest', async (c) => {
     query.platform
   );
 
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  c.header('Pragma', 'no-cache');
   return c.json({ success: true, data });
 });
 
@@ -94,7 +96,12 @@ appPublicRoutes.get('/download/:id', async (c) => {
   headers.set('Content-Disposition', `attachment; filename="${release.fileName}"`);
   headers.set('Content-Length', String(object.size));
   headers.set('X-APK-SHA256', release.sha256);
-  headers.set('Cache-Control', 'public, max-age=3600');
+  headers.set(
+    'Cache-Control',
+    idOrLatest === 'latest'
+      ? 'no-store, no-cache, must-revalidate, max-age=0'
+      : 'public, max-age=3600'
+  );
 
   return new Response(object.body, {
     status: 200,

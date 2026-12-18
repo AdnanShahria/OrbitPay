@@ -662,16 +662,32 @@ fun SettingsScreen(
 
                     AnimatedVisibility(visible = versionNoticeExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            updateState.release?.takeIf { it.releaseNotes.isNotBlank() }?.let { rel ->
-                                VersionNoticeEntry(
-                                    versionTag = "v${rel.versionName}",
-                                    summary = rel.releaseNotes,
-                                    badge = if (rel.versionCode > BuildConfig.VERSION_CODE) {
-                                        stringResource(R.string.update_dialog_available_title)
-                                    } else {
-                                        null
-                                    }
-                                )
+                            val remoteEntries = updateState.changelogEntries
+                                .filter { it.versionCode > BuildConfig.VERSION_CODE && it.releaseNotes.isNotBlank() }
+                            if (remoteEntries.isNotEmpty()) {
+                                remoteEntries.take(6).forEach { entry ->
+                                    VersionNoticeEntry(
+                                        versionTag = "v${entry.versionName}",
+                                        summary = entry.releaseNotes,
+                                        badge = if (entry.versionCode == updateState.release?.versionCode) {
+                                            stringResource(R.string.update_dialog_available_title)
+                                        } else {
+                                            null
+                                        }
+                                    )
+                                }
+                            } else {
+                                updateState.release?.takeIf { it.releaseNotes.isNotBlank() }?.let { rel ->
+                                    VersionNoticeEntry(
+                                        versionTag = "v${rel.versionName}",
+                                        summary = rel.releaseNotes,
+                                        badge = if (rel.versionCode > BuildConfig.VERSION_CODE) {
+                                            stringResource(R.string.update_dialog_available_title)
+                                        } else {
+                                            null
+                                        }
+                                    )
+                                }
                             }
 
                             VersionNoticeEntry(

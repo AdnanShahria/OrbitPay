@@ -425,4 +425,5 @@
     <string name="update_err_download_failed">আপডেট ডাউনলোড করতে ব্যর্থ</string>
     <string name="update_err_cached_missing">ক্যাশ করা APK পাওয়া যায়নি। অনুগ্রহ করে আবার ডাউনলোড করুন।</string>
     <string name="update_err_installer_launch">অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি</string>
+    <string name="update_direct_latest_badge">সরাসরি সর্বশেষ সংস্করণে আপডেট • মাঝের %1$dটি সংস্করণ স্কিপ করা হয়েছে</string>
 </resources>

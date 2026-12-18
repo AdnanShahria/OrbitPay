@@ -23,10 +23,23 @@ export interface SerializedAppRelease {
   createdAt: string;
 }
 
+export interface ReleaseChangelogEntry {
+  id: string;
+  versionCode: number;
+  versionName: string;
+  mandatory: boolean;
+  releaseNotes: string;
+  createdAt: string;
+}
+
 export interface LatestReleaseResponse {
   hasRelease: boolean;
   updateAvailable: boolean;
   forceUpdate: boolean;
+  directLatestJump: boolean;
+  skippedVersionsCount: number;
+  cumulativeReleaseNotes: string;
+  changelogEntries: ReleaseChangelogEntry[];
   release: SerializedAppRelease | null;
 }
 
@@ -77,6 +90,93 @@ export function serializeRelease(row: AppReleaseRecord, origin: string): Seriali
   };
 }
 
+const MAX_CUMULATIVE_CHANGELOG_ENTRIES = 15;
+
+/**
+ * Resolves a direct jump from `currentVersionCode` to the highest active release
+ * (never stepping through intermediate releases like 1.0.1 -> 1.0.2 -> ... -> 1.0.29),
+ * while aggregating skipped mandatory flags and changelog notes across missed builds.
+ */
+export function buildDirectLatestUpgradePlan(
+  activeReleases: AppReleaseRecord[],
+  origin: string,
+  currentVersionCode?: number
+): LatestReleaseResponse {
+  const sorted = [...activeReleases]
+    .filter((row) => row.isActive)
+    .sort((a, b) => b.versionCode - a.versionCode);
+
+  const latest = sorted[0];
+  if (!latest) {
+    return {
+      hasRelease: false,
+      updateAvailable: false,
+      forceUpdate: false,
+      directLatestJump: false,
+      skippedVersionsCount: 0,
+      cumulativeReleaseNotes: '',
+      changelogEntries: [],
+      release: null,
+    };
+  }
+
+  const updateAvailable =
+    currentVersionCode !== undefined ? latest.versionCode > currentVersionCode : true;
+
+  const pendingReleases =
+    currentVersionCode !== undefined
+      ? sorted.filter((row) => row.versionCode > currentVersionCode)
+      : [latest];
+
+  const hasMandatorySkipped = pendingReleases.some((row) => row.mandatory);
+  const highestMinSupported = pendingReleases.reduce(
+    (maxVal, row) => Math.max(maxVal, row.minSupportedVersionCode),
+    latest.minSupportedVersionCode
+  );
+
+  const forceUpdate =
+    currentVersionCode !== undefined
+      ? updateAvailable && (hasMandatorySkipped || currentVersionCode < highestMinSupported)
+      : latest.mandatory;
+
+  const skippedVersionsCount =
+    currentVersionCode !== undefined && pendingReleases.length > 1
+      ? pendingReleases.length - 1
+      : 0;
+
+  const changelogEntries: ReleaseChangelogEntry[] = (
+    pendingReleases.length > 0 ? pendingReleases : [latest]
+  )
+    .slice(0, MAX_CUMULATIVE_CHANGELOG_ENTRIES)
+    .map((row) => ({
+      id: row.id,
+      versionCode: row.versionCode,
+      versionName: row.versionName,
+      mandatory: row.mandatory,
+      releaseNotes: row.releaseNotes.trim(),
+      createdAt: row.createdAt.toISOString(),
+    }));
+
+  const cumulativeReleaseNotes =
+    changelogEntries.length > 1
+      ? changelogEntries
+          .filter((entry) => entry.releaseNotes.length > 0)
+          .map((entry) => `v${entry.versionName}: ${entry.releaseNotes}`)
+          .join('\n')
+      : latest.releaseNotes.trim();
+
+  return {
+    hasRelease: true,
+    updateAvailable,
+    forceUpdate,
+    directLatestJump: skippedVersionsCount > 0,
+    skippedVersionsCount,
+    cumulativeReleaseNotes,
+    changelogEntries,
+    release: serializeRelease(latest, origin),
+  };
+}
+
 export async function getLatestRelease(
   db: AppDb,
   origin: string,
@@ -88,33 +188,9 @@ export async function getLatestRelease(
     .select()
     .from(appReleases)
     .where(and(eq(appReleases.platform, platform), eq(appReleases.isActive, true)))
-    .orderBy(desc(appReleases.versionCode))
-    .limit(1);
+    .orderBy(desc(appReleases.versionCode));
 
-  const latest = rows[0];
-  if (!latest) {
-    return {
-      hasRelease: false,
-      updateAvailable: false,
-      forceUpdate: false,
-      release: null,
-    };
-  }
-
-  const updateAvailable =
-    currentVersionCode !== undefined ? latest.versionCode > currentVersionCode : true;
-  const forceUpdate =
-    currentVersionCode !== undefined
-      ? (latest.mandatory && latest.versionCode > currentVersionCode) ||
-        currentVersionCode < latest.minSupportedVersionCode
-      : latest.mandatory;
-
-  return {
-    hasRelease: true,
-    updateAvailable,
-    forceUpdate,
-    release: serializeRelease(latest, origin),
-  };
+  return buildDirectLatestUpgradePlan(rows, origin, currentVersionCode);
 }
 
 export async function listReleases(
