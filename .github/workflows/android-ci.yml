@@ -74,7 +74,7 @@ jobs:
 
       - name: Run Android Unit Tests, Lint & Kotlin Release Compile
         working-directory: app
-        run: ./gradlew testDebugUnitTest lintDebug compileReleaseKotlin --no-daemon
+        run: ./gradlew testDebugUnitTest lintDebug compileReleaseKotlin --no-daemon --max-workers=2
 
       - name: Upload Android Lint & Test Reports
         if: always()

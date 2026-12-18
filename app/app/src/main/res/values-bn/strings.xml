@@ -205,6 +205,9 @@
     <string name="update_notif_ready_title">ORBIT Pay v%1$s প্রস্তুত</string>
     <string name="update_notif_ready_body">আপডেট ডাউনলোড ও যাচাই সম্পন্ন। v%1$s ইনস্টল করতে ট্যাপ করুন।</string>
     <string name="update_notif_required_body">আবশ্যিক আপডেট v%1$s প্রস্তুত। এখনই ইনস্টল করতে ট্যাপ করুন।</string>
+    <string name="update_notif_available_title">ORBIT Pay v%1$s আপডেট এসেছে</string>
+    <string name="update_notif_available_body">নতুন অ্যাপ আপডেট পাওয়া গেছে। ডাউনলোড ও আপডেট করতে ট্যাপ করুন।</string>
+    <string name="update_notif_available_required_body">জরুরি আপডেট v%1$s পাওয়া গেছে। এখনই আপডেট করতে ট্যাপ করুন।</string>
 
     <!-- Dynamic Payment Intents & Notification Actions -->
     <string name="dashboard_tab_payments">পেমেন্ট (%1$d)</string>
@@ -426,4 +429,7 @@
     <string name="update_err_cached_missing">ক্যাশ করা APK পাওয়া যায়নি। অনুগ্রহ করে আবার ডাউনলোড করুন।</string>
     <string name="update_err_installer_launch">অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি</string>
     <string name="update_direct_latest_badge">সরাসরি সর্বশেষ সংস্করণে আপডেট • মাঝের %1$dটি সংস্করণ স্কিপ করা হয়েছে</string>
+    <string name="sync_notif_order_confirmed_title">অর্ডার #%1$s নিশ্চিত হয়েছে</string>
+    <string name="sync_notif_manual_review_title">পেমেন্ট পর্যালোচনা প্রয়োজন (%1$s)</string>
+    <string name="sync_notif_manual_review_body">৳%1$s • রেফ #%2$s • অনুমোদন বা বাতিল করতে ট্যাপ করুন।</string>
 </resources>

@@ -123,6 +123,9 @@
     <string name="diag_check_battery">Battery optimization</string>
     <string name="diag_check_battery_ok">Unrestricted background execution</string>
     <string name="diag_check_battery_missing">Exempt app to prevent OS background sleep</string>
+    <string name="diag_check_auto_revoke">Unused app permission lock</string>
+    <string name="diag_check_auto_revoke_ok">Protected · "Pause app activity if unused" is OFF</string>
+    <string name="diag_check_auto_revoke_missing">Turn OFF "Pause app activity if unused" so Android never resets SMS/Notification access</string>
     <string name="diag_check_fg_service">Foreground sync service</string>
     <string name="diag_check_fg_running">Active in notification shade</string>
     <string name="diag_check_fg_stopped">Not currently running</string>

@@ -205,6 +205,9 @@
     <string name="update_notif_ready_title">ORBIT Pay v%1$s Ready</string>
     <string name="update_notif_ready_body">Update downloaded and verified. Tap to install v%1$s.</string>
     <string name="update_notif_required_body">Required update v%1$s is ready. Tap to install now.</string>
+    <string name="update_notif_available_title">ORBIT Pay v%1$s Available</string>
+    <string name="update_notif_available_body">A new app update is ready to download. Tap to update now.</string>
+    <string name="update_notif_available_required_body">Required update v%1$s is available. Tap to update now.</string>
 
     <!-- Dynamic Payment Intents & Notification Actions -->
     <string name="dashboard_tab_payments">Payments (%1$d)</string>
@@ -426,4 +429,7 @@
     <string name="update_err_cached_missing">Cached APK missing. Please download again.</string>
     <string name="update_err_installer_launch">Unable to launch Android installer</string>
     <string name="update_direct_latest_badge">Direct upgrade to latest • skips %1$d older updates</string>
+    <string name="sync_notif_order_confirmed_title">Order #%1$s Confirmed</string>
+    <string name="sync_notif_manual_review_title">Payment Review Needed (%1$s)</string>
+    <string name="sync_notif_manual_review_body">৳%1$s • Ref #%2$s • Tap to approve or reject.</string>
 </resources>

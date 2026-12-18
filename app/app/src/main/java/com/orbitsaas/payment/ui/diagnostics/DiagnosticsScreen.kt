@@ -260,6 +260,27 @@ fun DiagnosticsScreen(
                                     context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                                 }
                             }
+                    },
+                    onOpenAutoRevokeSettings = {
+                        val revokeIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Intent(Intent.ACTION_AUTO_REVOKE_PERMISSIONS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
+                        } else {
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
+                        }
+                        runCatching { context.startActivity(revokeIntent) }
+                            .onFailure {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = Uri.fromParts("package", context.packageName, null)
+                                        }
+                                    )
+                                }
+                            }
                     }
                 )
             }
@@ -1106,7 +1127,8 @@ private fun SmartHealthSummaryCard(
         state.smsPermissionsGranted,
         state.postNotificationsGranted,
         state.notificationListenerEnabled,
-        state.batteryOptimizationIgnored
+        state.batteryOptimizationIgnored,
+        state.autoRevokeWhitelisted
     ).count { !it }
     val allGood = missingCount == 0
     val cardShape = RoundedCornerShape(18.dp)
@@ -1254,7 +1276,8 @@ private fun EssentialPermissionsCard(
     onGrantSms: () -> Unit,
     onGrantNotifications: () -> Unit,
     onOpenListenerSettings: () -> Unit,
-    onRequestBatteryExemption: () -> Unit
+    onRequestBatteryExemption: () -> Unit,
+    onOpenAutoRevokeSettings: () -> Unit
 ) {
     val cardShape = RoundedCornerShape(18.dp)
     Card(
@@ -1325,6 +1348,25 @@ private fun EssentialPermissionsCard(
                 actionLabel = if (!state.batteryOptimizationIgnored) stringResource(R.string.diag_action_exempt) else null,
                 onAction = onRequestBatteryExemption
             )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+                ChecklistRow(
+                    title = stringResource(R.string.diag_check_auto_revoke),
+                    subtitle = stringResource(
+                        if (state.autoRevokeWhitelisted) {
+                            R.string.diag_check_auto_revoke_ok
+                        } else {
+                            R.string.diag_check_auto_revoke_missing
+                        }
+                    ),
+                    healthy = state.autoRevokeWhitelisted,
+                    isWarning = true,
+                    actionLabel = if (!state.autoRevokeWhitelisted) stringResource(R.string.diag_action_autostart) else null,
+                    onAction = onOpenAutoRevokeSettings
+                )
+            }
         }
     }
 }

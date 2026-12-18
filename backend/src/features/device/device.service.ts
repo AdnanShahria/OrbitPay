@@ -71,10 +71,23 @@ export interface SyncVerifiedItem {
   provider: MfsProvider;
 }
 
+export interface SyncReviewIntentItem {
+  id: string;
+  externalRefId: string;
+  provider: string;
+  amount: number;
+  status: string;
+  trxId: string;
+  escalationReason: string;
+  title: string;
+  updatedAt: string;
+}
+
 export interface DeviceSyncResult {
   serverTime: number;
   verified: SyncVerifiedItem[];
   orders: MerchantOrderRecord[];
+  reviewIntents: SyncReviewIntentItem[];
   pendingConfirmationCount: number;
 }
 
@@ -943,7 +956,7 @@ export async function getSyncPayload(
   const effectiveSinceMs = sinceMs ?? serverTime - 24 * 60 * 60 * 1000;
   const sinceDate = new Date(effectiveSinceMs);
 
-  const [verifiedRows, orders, pendingRes] = await Promise.all([
+  const [verifiedRows, orders, pendingRes, reviewRows] = await Promise.all([
     db
       .select()
       .from(smsLedger)
@@ -967,6 +980,18 @@ export async function getSyncPayload(
           inArray(merchantOrders.orderStatus, ['NEW', 'AWAITING_CONFIRMATION'])
         )
       ),
+    db
+      .select()
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, merchantId),
+          eq(paymentIntents.status, 'MANUAL_REVIEW_REQUIRED'),
+          gte(paymentIntents.updatedAt, sinceDate)
+        )
+      )
+      .orderBy(desc(paymentIntents.updatedAt))
+      .limit(50),
   ]);
 
   return {
@@ -979,6 +1004,20 @@ export async function getSyncPayload(
       provider: row.provider,
     })),
     orders,
+    reviewIntents: reviewRows.map((row) => {
+      const display = parseDisplayMetadata(row.displayJson, '', row.externalRefId);
+      return {
+        id: row.id,
+        externalRefId: resolveDisplayReferenceValue(display, row.metadataJson) || row.externalRefId,
+        provider: row.provider || 'MFS',
+        amount: row.paidAmount ?? row.uniqueAmount,
+        status: row.status,
+        trxId: row.trxId || '',
+        escalationReason: row.escalationReason || '',
+        title: display.title || display.appName || '',
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    }),
     pendingConfirmationCount: Number(pendingRes[0]?.count || 0),
   };
 }

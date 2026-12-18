@@ -175,6 +175,12 @@ class PreferencesManager(context: Context) {
             prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_AT, value).apply()
         }
 
+    var lastNotifiedUpdateVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_NOTIFIED_UPDATE_VERSION_CODE, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_LAST_NOTIFIED_UPDATE_VERSION_CODE, value).apply()
+        }
+
     var pendingInstallVersionCode: Int
         get() = prefs.getInt(KEY_PENDING_INSTALL_VERSION_CODE, 0)
         set(value) {
@@ -476,6 +482,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_LAST_HEARTBEAT = "last_heartbeat"
         private const val KEY_LAST_HEARTBEAT_AT = "last_heartbeat_at"
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
+        private const val KEY_LAST_NOTIFIED_UPDATE_VERSION_CODE = "last_notified_update_version_code"
         private const val KEY_PENDING_INSTALL_VERSION_CODE = "pending_install_version_code"
         private const val KEY_PENDING_INSTALL_REQUESTED_AT = "pending_install_requested_at"
         private const val KEY_PENDING_INSTALL_RELEASE_JSON = "pending_install_release_json"

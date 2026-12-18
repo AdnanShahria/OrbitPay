@@ -47,6 +47,7 @@ data class DiagnosticsUiState(
     val postNotificationsGranted: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
+    val autoRevokeWhitelisted: Boolean = true,
     val foregroundServiceRunning: Boolean = false,
     val foregroundServiceEnabled: Boolean = false,
     val isConfigured: Boolean = false,
@@ -152,6 +153,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             postNotificationsGranted = checks.postNotificationsGranted,
             notificationListenerEnabled = checks.notificationListenerEnabled,
             batteryOptimizationIgnored = checks.batteryOptimizationIgnored,
+            autoRevokeWhitelisted = checks.autoRevokeWhitelisted,
             foregroundServiceRunning = checks.foregroundServiceRunning,
             foregroundServiceEnabled = checks.foregroundServiceEnabled,
             isConfigured = checks.isConfigured,
@@ -359,6 +361,11 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
         }.getOrDefault(false)
+        val autoRevokeWhitelisted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { ctx.packageManager.isAutoRevokeWhitelisted }.getOrDefault(false)
+        } else {
+            true
+        }
         val fgRunning = isStickyServiceRunning(ctx)
         val firebaseAvailable = runCatching { FcmTokenRegistrar.isFirebaseAvailable(ctx) }.getOrDefault(false)
         val phonePermissionGranted = SimSlotReader.hasPhonePermission(ctx)
@@ -371,6 +378,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             postNotificationsGranted = notifGranted,
             notificationListenerEnabled = listenerEnabled,
             batteryOptimizationIgnored = batteryIgnored,
+            autoRevokeWhitelisted = autoRevokeWhitelisted,
             foregroundServiceRunning = fgRunning,
             foregroundServiceEnabled = preferences.isForegroundServiceEnabled,
             isConfigured = preferences.isConfigured(),
@@ -399,6 +407,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         val postNotificationsGranted: Boolean,
         val notificationListenerEnabled: Boolean,
         val batteryOptimizationIgnored: Boolean,
+        val autoRevokeWhitelisted: Boolean,
         val foregroundServiceRunning: Boolean,
         val foregroundServiceEnabled: Boolean,
         val isConfigured: Boolean,

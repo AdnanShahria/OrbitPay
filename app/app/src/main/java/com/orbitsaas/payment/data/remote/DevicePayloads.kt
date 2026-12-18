@@ -182,10 +182,24 @@ data class VerifiedEventDto(
 )
 
 @Serializable
+data class SyncReviewIntentDto(
+    val id: String = "",
+    val externalRefId: String = "",
+    val provider: String = "",
+    val amount: Double = 0.0,
+    val status: String = "",
+    val trxId: String = "",
+    val escalationReason: String = "",
+    val title: String = "",
+    val updatedAt: String = ""
+)
+
+@Serializable
 data class DeviceSyncDto(
     val serverTime: Long = 0L,
     val verified: List<VerifiedEventDto> = emptyList(),
     val orders: List<MerchantOrderDto> = emptyList(),
+    val reviewIntents: List<SyncReviewIntentDto> = emptyList(),
     val pendingConfirmationCount: Int = 0
 )
 

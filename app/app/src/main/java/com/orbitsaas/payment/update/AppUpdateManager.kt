@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -251,6 +252,15 @@ object AppUpdateManager {
                     lastCheckedAt = checkedAt,
                     dismissedVersionCode = nextDismissed
                 )
+
+                if (!userInitiated) {
+                    postUpdateAvailableNotificationIfNew(
+                        context = appContext,
+                        versionCode = release.versionCode,
+                        versionName = release.versionName,
+                        forceUpdate = data.forceUpdate
+                    )
+                }
 
                 if (autoDownload) {
                     downloadAndVerify(
@@ -612,6 +622,9 @@ object AppUpdateManager {
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL
                 ).apply {
                     setAppPackageName(appContext.packageName)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        setInstallReason(PackageManager.INSTALL_REASON_USER)
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                     }
@@ -833,11 +846,75 @@ object AppUpdateManager {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    fun postUpdateAvailableNotificationFromPush(
+        context: Context,
+        versionCode: Int,
+        versionName: String,
+        mandatory: Boolean
+    ) {
+        if (versionCode <= BuildConfig.VERSION_CODE) return
+        val resolvedName = versionName.trim().ifBlank { versionCode.toString() }
+        postUpdateAvailableNotificationIfNew(
+            context = context.applicationContext,
+            versionCode = versionCode,
+            versionName = resolvedName,
+            forceUpdate = mandatory
+        )
+    }
+
+    private fun postUpdateAvailableNotificationIfNew(
+        context: Context,
+        versionCode: Int,
+        versionName: String,
+        forceUpdate: Boolean
+    ) {
+        val prefs = PreferencesManager(context.applicationContext)
+        if (prefs.lastNotifiedUpdateVersionCode >= versionCode) {
+            return
+        }
+        prefs.lastNotifiedUpdateVersionCode = versionCode
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            UPDATE_NOTIFICATION_ID,
+            openAppIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val title = LocaleHelper.string(context, R.string.update_notif_available_title, versionName)
+        val body = if (forceUpdate) {
+            LocaleHelper.string(context, R.string.update_notif_available_required_body, versionName)
+        } else {
+            LocaleHelper.string(context, R.string.update_notif_available_body)
+        }
+
+        val notification = NotificationCompat.Builder(context, OrbitApplication.ORBIT_ALERT_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_orbit)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(UPDATE_NOTIFICATION_ID, notification)
+        } catch (se: SecurityException) {
+            Log.w(TAG, "Unable to post update available notification: ${se.message}")
+        }
+    }
+
     private fun postUpdateReadyNotification(
         context: Context,
         release: AppReleaseDto,
         forceUpdate: Boolean
     ) {
+        PreferencesManager(context.applicationContext).lastNotifiedUpdateVersionCode = release.versionCode
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

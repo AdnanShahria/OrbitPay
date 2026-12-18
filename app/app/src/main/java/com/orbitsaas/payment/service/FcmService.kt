@@ -4,10 +4,9 @@ import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.orbitsaas.payment.data.local.PreferencesManager
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Handles Firebase Cloud Messaging data-only and notification payloads sent from ORBIT Central Hub.
@@ -15,8 +14,6 @@ import kotlinx.coroutines.launch
  * [DynamicPushDispatcher].
  */
 class FcmService : FirebaseMessagingService() {
-
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
@@ -37,15 +34,17 @@ class FcmService : FirebaseMessagingService() {
         val notifTitle = remoteMessage.notification?.title ?: data["title"]?.takeIf { it.isNotBlank() }
         val notifBody = remoteMessage.notification?.body ?: data["body"]?.takeIf { it.isNotBlank() }
 
-        serviceScope.launch {
-            DynamicPushDispatcher.handlePush(
-                context = applicationContext,
-                id = remoteMessage.messageId.orEmpty(),
-                event = eventType,
-                title = notifTitle,
-                body = notifBody,
-                data = data
-            )
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(12_000L) {
+                DynamicPushDispatcher.handlePush(
+                    context = applicationContext,
+                    id = remoteMessage.messageId.orEmpty(),
+                    event = eventType,
+                    title = notifTitle,
+                    body = notifBody,
+                    data = data
+                )
+            }
         }
     }
 

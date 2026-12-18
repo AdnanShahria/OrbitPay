@@ -7,14 +7,17 @@ import com.orbitsaas.payment.data.local.OrbitDatabase
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
+import com.orbitsaas.payment.data.remote.SyncReviewIntentDto
 import com.orbitsaas.payment.data.remote.UnauthorizedException
+import com.orbitsaas.payment.data.remote.VerifiedEventDto
 import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Shared incremental sync helper used by both [StickyForegroundService] and [SyncWorker].
- * Marks verified transactions in Room DB and posts a persistent tap-to-clear alert when an unseen order arrives.
+ * Shared incremental sync helper used by both [StickyForegroundService], [ForegroundPushManager], and [SyncWorker].
+ * Marks verified transactions in Room DB and posts consolidated persistent alerts when
+ * unseen orders, confirmed orders, verified payments, or manual-review payments arrive in Quiet Mode.
  */
 object OrderSyncHelper {
 
@@ -41,14 +44,34 @@ object OrderSyncHelper {
                                 trxId = event.trxId,
                                 externalOrderId = event.externalOrderId
                             )
+                            if (preferencesManager.markOrderSeen("trx_verified_${event.trxId}")) {
+                                notifyVerifiedPayment(appContext, event)
+                            }
                         }
                     }
 
                     for (order in syncData.orders) {
-                        if (order.externalOrderId.isNotBlank() &&
-                            preferencesManager.markOrderSeen(order.externalOrderId)
-                        ) {
+                        if (order.externalOrderId.isBlank()) continue
+                        val firstTimeOrder = preferencesManager.markOrderSeen(order.externalOrderId)
+                        val isConfirmedOrPaid =
+                            order.orderStatus.equals("CONFIRMED", ignoreCase = true) ||
+                                order.paymentStatus.equals("PAID", ignoreCase = true)
+                        if (firstTimeOrder) {
+                            if (isConfirmedOrPaid) {
+                                preferencesManager.markOrderSeen("order_confirmed_${order.externalOrderId}")
+                            }
                             notifyUnseenOrder(appContext, order)
+                        } else if (isConfirmedOrPaid &&
+                            preferencesManager.markOrderSeen("order_confirmed_${order.externalOrderId}")
+                        ) {
+                            notifyConfirmedOrder(appContext, order)
+                        }
+                    }
+
+                    for (reviewIntent in syncData.reviewIntents) {
+                        val key = reviewIntent.id.ifBlank { reviewIntent.externalRefId }
+                        if (key.isNotBlank() && preferencesManager.markOrderSeen("intent_review_$key")) {
+                            notifyManualReviewIntent(appContext, reviewIntent)
                         }
                     }
 
@@ -86,6 +109,71 @@ object OrderSyncHelper {
             body = body,
             externalRefId = order.externalOrderId,
             targetTab = "orders"
+        )
+    }
+
+    private fun notifyConfirmedOrder(context: Context, order: MerchantOrderDto) {
+        val title = LocaleHelper.string(
+            context,
+            R.string.sync_notif_order_confirmed_title,
+            order.externalOrderId
+        )
+        val body = LocaleHelper.string(
+            context,
+            R.string.core_notif_new_order_body,
+            String.format("%.0f", order.baseAmount)
+        )
+        PersistentOrderAlertManager.recordAndShow(
+            context = context,
+            refKey = "order_${order.externalOrderId}",
+            title = title,
+            body = body,
+            externalRefId = order.externalOrderId,
+            targetTab = "orders"
+        )
+    }
+
+    private fun notifyVerifiedPayment(context: Context, event: VerifiedEventDto) {
+        val provider = event.provider.ifBlank { "MFS" }
+        val ref = event.externalOrderId.ifBlank { event.trxId }
+        val title = LocaleHelper.string(context, R.string.core_notif_verified_title, provider)
+        val body = LocaleHelper.string(
+            context,
+            R.string.core_notif_verified_body,
+            ref,
+            provider,
+            event.trxId,
+            String.format("%.0f", event.amount)
+        )
+        PersistentOrderAlertManager.recordAndShow(
+            context = context,
+            refKey = "trx_${event.trxId}",
+            title = title,
+            body = body,
+            externalRefId = event.externalOrderId,
+            targetTab = "payments"
+        )
+    }
+
+    private fun notifyManualReviewIntent(context: Context, intent: SyncReviewIntentDto) {
+        val provider = intent.provider.ifBlank { "MFS" }
+        val ref = intent.externalRefId.ifBlank { intent.id }
+        val title = intent.title.takeIf { it.isNotBlank() }
+            ?: LocaleHelper.string(context, R.string.sync_notif_manual_review_title, provider)
+        val body = LocaleHelper.string(
+            context,
+            R.string.sync_notif_manual_review_body,
+            String.format("%.0f", intent.amount),
+            ref
+        )
+        PersistentOrderAlertManager.recordAndShow(
+            context = context,
+            refKey = "intent_${intent.id}",
+            title = title,
+            body = body,
+            paymentIntentId = intent.id,
+            externalRefId = intent.externalRefId,
+            targetTab = "payments"
         )
     }
 }

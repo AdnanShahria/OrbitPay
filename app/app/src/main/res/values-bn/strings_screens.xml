@@ -123,6 +123,9 @@
     <string name="diag_check_battery">ব্যাটারি অপ্টিমাইজেশন</string>
     <string name="diag_check_battery_ok">ব্যাকগ্রাউন্ড সীমাবদ্ধতা মুক্ত</string>
     <string name="diag_check_battery_missing">অ্যাপ ঘুমিয়ে পড়া রোধ করতে ব্যাটারি ছাড় দিন</string>
+    <string name="diag_check_auto_revoke">অব্যবহৃত অ্যাপ অনুমতি লক</string>
+    <string name="diag_check_auto_revoke_ok">সুরক্ষিত · "Pause app activity if unused" বন্ধ আছে</string>
+    <string name="diag_check_auto_revoke_missing">App Info থেকে "Pause app activity if unused" বন্ধ করুন, নাহলে Android কিছুদিন পর অনুমতি রিসেট করে দেয়</string>
     <string name="diag_check_fg_service">ফোরগ্রাউন্ড সিঙ্ক সার্ভিস</string>
     <string name="diag_check_fg_running">নোটিফিকেশন শেডে সক্রিয় আছে</string>
     <string name="diag_check_fg_stopped">বর্তমানে বন্ধ আছে</string>

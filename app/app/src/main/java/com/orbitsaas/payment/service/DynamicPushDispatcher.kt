@@ -92,7 +92,18 @@ object DynamicPushDispatcher {
             ?: data["type"]).orEmpty().trim()
 
         if (resolvedEvent == "app.update_available") {
-            Log.i(TAG, "Received app.update_available push; checking for APK updates.")
+            Log.i(TAG, "Received app.update_available push; notifying & checking for APK updates.")
+            val pushVersionCode = data["versionCode"]?.trim()?.toIntOrNull() ?: 0
+            val pushVersionName = data["versionName"]?.trim().orEmpty()
+            val pushMandatory = data["mandatory"]?.trim().equals("true", ignoreCase = true)
+            if (pushVersionCode > 0 && pushVersionName.isNotBlank()) {
+                AppUpdateManager.postUpdateAvailableNotificationFromPush(
+                    context = appContext,
+                    versionCode = pushVersionCode,
+                    versionName = pushVersionName,
+                    mandatory = pushMandatory
+                )
+            }
             AppUpdateManager.checkForUpdates(
                 context = appContext,
                 userInitiated = false,
