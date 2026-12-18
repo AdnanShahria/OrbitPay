@@ -21,7 +21,7 @@ import { dispatchWebhook } from '../webhooks/webhook.dispatcher';
 import type { CreateWalletInput, SyncWalletsInput, UpdateWalletInput } from './wallets.schema';
 
 const BANGLADESHI_PHONE_REGEX = /^01[3-9]\d{8,9}$/;
-const DEVICE_ONLINE_WINDOW_MS = 10 * 60 * 1000;
+const DEVICE_ONLINE_WINDOW_MS = 25 * 60 * 1000;
 
 export const DEFAULT_SAFE_VOLUME_LIMIT = 250_000;
 export const DEFAULT_MAX_VOLUME_LIMIT = 300_000;
@@ -415,10 +415,16 @@ export async function getWalletsOverview(
   const hasLiveAndroidSocket = pushStatus
     ? (pushStatus.androidSockets ?? pushStatus.activeSockets) > 0
     : false;
+  const liveDeviceIdSet = new Set(pushStatus?.onlineDeviceIds ?? []);
   const devices =
-    hasLiveAndroidSocket && rawDevices.length > 0
-      ? rawDevices.map((d, idx) => (idx === 0 ? { ...d, isOnline: true } : d))
-      : rawDevices;
+    liveDeviceIdSet.size > 0
+      ? rawDevices.map((d) => ({
+          ...d,
+          isOnline: d.isOnline || liveDeviceIdSet.has(d.id),
+        }))
+      : hasLiveAndroidSocket && rawDevices.length > 0
+        ? rawDevices.map((d, idx) => (idx === 0 ? { ...d, isOnline: true } : d))
+        : rawDevices;
   const wallets = walletRows.map((w) => enrichWalletRecord(w, devices));
 
   const activeWallets = wallets.filter((w) => w.isActive && !w.isPlaceholder);

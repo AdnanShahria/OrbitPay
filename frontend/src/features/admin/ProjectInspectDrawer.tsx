@@ -1177,10 +1177,21 @@ export function ProjectInspectDrawer({ project, onClose }: ProjectInspectDrawerP
                               <Chip variant="caption" color={w.isActive ? 'lime' : 'neutral'}>
                                 {w.isActive ? 'Active' : 'Inactive'}
                               </Chip>
+                              {w.isActive &&
+                                (w.rotationState === 'DEVICE_OFFLINE' || w.deviceOnline === false ? (
+                                  <Chip variant="caption" color="yellow">
+                                    Offline
+                                  </Chip>
+                                ) : w.deviceOnline === true ? (
+                                  <Chip variant="caption" color="lime">
+                                    Online
+                                  </Chip>
+                                ) : null)}
                             </div>
                             <span className="font-mono text-caption-1-regular text-text-secondary tabular-nums block">
                               {w.walletNumber}
                               {w.label ? ` · ${w.label}` : ''}
+                              {w.deviceName ? ` · ${w.deviceName}` : ''}
                             </span>
                           </div>
 

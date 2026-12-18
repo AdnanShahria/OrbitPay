@@ -90,10 +90,14 @@ object AppUpdateManager {
 
     private const val TAG = "AppUpdateManager"
     private const val UPDATES_DIR_NAME = "updates"
-    private const val MIN_AUTO_CHECK_INTERVAL_MS = 15 * 60 * 1000L
+    private const val MIN_AUTO_CHECK_INTERVAL_MS = 5 * 60 * 1000L
+    private const val MIN_RESUME_CHECK_DEBOUNCE_MS = 10_000L
     private const val INSTALL_FRESHNESS_TIMEOUT_MS = 4_500L
     private const val PENDING_INSTALL_TTL_MS = 15 * 60 * 1000L
     private const val UPDATE_NOTIFICATION_ID = 77401
+
+    @Volatile
+    private var lastResumeCheckTriggeredAt: Long = 0L
 
     private val checkMutex = Mutex()
     private val downloadMutex = Mutex()
@@ -113,11 +117,41 @@ object AppUpdateManager {
     private val _state = MutableStateFlow(AppUpdateState())
     val state: StateFlow<AppUpdateState> = _state.asStateFlow()
 
+    /**
+     * Checks live for the latest release whenever the user opens or returns to the app,
+     * bypassing the periodic background throttle while debouncing rapid activity resumes.
+     */
+    suspend fun checkForUpdatesOnResume(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastResumeCheckTriggeredAt < MIN_RESUME_CHECK_DEBOUNCE_MS) {
+            return
+        }
+        val currentStatus = _state.value.status
+        if (currentStatus in setOf(
+                UpdateStatus.CHECKING,
+                UpdateStatus.DOWNLOADING,
+                UpdateStatus.VERIFYING,
+                UpdateStatus.INSTALLING
+            )
+        ) {
+            return
+        }
+        lastResumeCheckTriggeredAt = now
+        checkForUpdates(
+            context = context,
+            userInitiated = false,
+            autoDownload = true,
+            forceCheck = true,
+            resetDismissed = false
+        )
+    }
+
     suspend fun checkForUpdates(
         context: Context,
         userInitiated: Boolean = false,
         autoDownload: Boolean = true,
-        forceCheck: Boolean = false
+        forceCheck: Boolean = false,
+        resetDismissed: Boolean = userInitiated || forceCheck
     ) {
         val appContext = context.applicationContext
         val prefs = PreferencesManager(appContext)
@@ -211,7 +245,7 @@ object AppUpdateManager {
                         computeSha256Hex(existingApk).equals(release.sha256, ignoreCase = true)
                 }
 
-                val nextDismissed = if (forceCheck || isSupersededByNewer) {
+                val nextDismissed = if (resetDismissed || isSupersededByNewer) {
                     null
                 } else {
                     _state.value.dismissedVersionCode

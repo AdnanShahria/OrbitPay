@@ -154,11 +154,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val resumedInstall = AppUpdateManager.resumePendingInstallIfPermitted(this@MainActivity)
             if (!resumedInstall) {
-                AppUpdateManager.checkForUpdates(
-                    context = this@MainActivity,
-                    userInitiated = false,
-                    autoDownload = true
-                )
+                AppUpdateManager.checkForUpdatesOnResume(this@MainActivity)
             }
         }
     }

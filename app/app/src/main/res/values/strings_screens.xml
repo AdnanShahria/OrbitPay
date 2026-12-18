@@ -146,6 +146,7 @@
     <string name="diag_action_enable">Enable</string>
     <string name="diag_action_exempt">Exempt</string>
     <string name="diag_action_start">Start</string>
+    <string name="diag_action_stop">Stop</string>
     <string name="diag_action_reconnect">Reconnect</string>
     <string name="diag_action_refresh_token">Refresh</string>
     <string name="diag_telemetry_title">Sync telemetry &amp; recovery</string>

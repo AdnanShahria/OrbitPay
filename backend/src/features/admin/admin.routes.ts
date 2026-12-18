@@ -397,7 +397,7 @@ router.patch('/projects/:id', requireAdminAuth, async (c) => {
 router.get('/projects/:id/inspect', requireAdminAuth, async (c) => {
   const db = c.get('db');
   const id = c.req.param('id');
-  const data = await inspectAdminProject(db, id);
+  const data = await inspectAdminProject(db, id, c.env);
   return c.json({ success: true, data });
 });
 

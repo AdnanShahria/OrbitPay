@@ -211,7 +211,10 @@ router.get('/ws', authDeviceMiddleware, async (c) => {
   );
 
   const stub = c.env.PUSH_HUB.get(c.env.PUSH_HUB.idFromName(merchantId));
-  return stub.fetch('https://push-hub.internal/connect?clientType=android', {
+  const connectUrl = deviceId
+    ? `https://push-hub.internal/connect?clientType=android&deviceId=${encodeURIComponent(deviceId)}`
+    : 'https://push-hub.internal/connect?clientType=android';
+  return stub.fetch(connectUrl, {
     headers: c.req.raw.headers,
   });
 });

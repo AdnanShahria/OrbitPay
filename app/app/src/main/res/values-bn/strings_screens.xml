@@ -146,6 +146,7 @@
     <string name="diag_action_enable">চালু করুন</string>
     <string name="diag_action_exempt">ছাড় দিন</string>
     <string name="diag_action_start">শুরু করুন</string>
+    <string name="diag_action_stop">বন্ধ করুন</string>
     <string name="diag_action_reconnect">রিকানেক্ট</string>
     <string name="diag_action_refresh_token">রিফ্রেশ</string>
     <string name="diag_telemetry_title">সিঙ্ক টেলিমেট্রি ও পুনরুদ্ধার</string>

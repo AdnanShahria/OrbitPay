@@ -349,6 +349,7 @@ fun DiagnosticsScreen(
                         AdvancedConnectionChecklistCard(
                             state = state,
                             onStartForegroundService = { viewModel.startForegroundService() },
+                            onStopForegroundService = { viewModel.stopForegroundService() },
                             onOpenAutoStartSettings = { OemBackgroundHelper.openAutoStartOrBackgroundSettings(context) },
                             onReconnectWebSocket = { viewModel.reconnectPushWebSocket() },
                             onRefreshFcmToken = { viewModel.refreshFcmToken() }
@@ -1375,6 +1376,7 @@ private fun EssentialPermissionsCard(
 private fun AdvancedConnectionChecklistCard(
     state: DiagnosticsUiState,
     onStartForegroundService: () -> Unit,
+    onStopForegroundService: () -> Unit,
     onOpenAutoStartSettings: () -> Unit,
     onReconnectWebSocket: () -> Unit,
     onRefreshFcmToken: () -> Unit
@@ -1415,12 +1417,20 @@ private fun AdvancedConnectionChecklistCard(
                 subtitle = fgSubtitle,
                 healthy = fgHealthy,
                 isWarning = state.foregroundServiceEnabled && !state.foregroundServiceRunning,
-                actionLabel = if (!state.foregroundServiceRunning && state.foregroundServiceEnabled && state.isConfigured) {
-                    stringResource(R.string.diag_action_start)
-                } else {
+                actionLabel = if (!state.isConfigured) {
                     null
+                } else if (state.foregroundServiceRunning || state.foregroundServiceEnabled) {
+                    stringResource(R.string.diag_action_stop)
+                } else {
+                    stringResource(R.string.diag_action_start)
                 },
-                onAction = onStartForegroundService
+                onAction = {
+                    if (state.foregroundServiceRunning || state.foregroundServiceEnabled) {
+                        onStopForegroundService()
+                    } else {
+                        onStartForegroundService()
+                    }
+                }
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))

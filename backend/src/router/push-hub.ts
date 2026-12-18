@@ -21,6 +21,7 @@ export interface PushHubStatusResult {
   activeSockets: number;
   androidSockets?: number;
   webSockets?: number;
+  onlineDeviceIds?: string[];
 }
 
 export type MerchantPushHubStatus = PushHubStatusResult;
@@ -139,12 +140,17 @@ export async function getMerchantPushHubStatus(
       activeSockets?: number;
       androidSockets?: number;
       webSockets?: number;
+      onlineDeviceIds?: unknown;
     };
+    const onlineDeviceIds = Array.isArray(json.onlineDeviceIds)
+      ? json.onlineDeviceIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+      : [];
     return {
       configured: true,
       activeSockets: Number(json.activeSockets || 0),
       androidSockets: Number(json.androidSockets || 0),
       webSockets: Number(json.webSockets || 0),
+      onlineDeviceIds,
     };
   } catch {
     return { configured: false, activeSockets: 0 };

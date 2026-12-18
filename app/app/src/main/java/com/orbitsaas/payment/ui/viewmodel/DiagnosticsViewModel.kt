@@ -235,8 +235,19 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         if (preferences.isConfigured()) {
             runCatching {
                 preferences.isForegroundServiceEnabled = true
+                ForegroundPushManager.disconnect()
                 StickyForegroundService.startService(ctx)
             }
+        }
+        refreshStatus()
+    }
+
+    fun stopForegroundService() {
+        val ctx = getApplication<Application>()
+        runCatching {
+            preferences.isForegroundServiceEnabled = false
+            StickyForegroundService.stopService(ctx)
+            ForegroundPushManager.onAppForegrounded(ctx)
         }
         refreshStatus()
     }

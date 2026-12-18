@@ -159,6 +159,9 @@ export interface AdminProjectInspectWallet {
   currentMonthVolume: number;
   isPrimary: boolean;
   isActive: boolean;
+  rotationState?: string;
+  deviceOnline?: boolean | null;
+  deviceName?: string | null;
 }
 
 export interface AdminProjectInspectLedgerItem {

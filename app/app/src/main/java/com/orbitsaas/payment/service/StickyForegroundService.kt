@@ -21,6 +21,7 @@ import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.UnauthorizedException
 import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.ui.MainActivity
+import com.orbitsaas.payment.update.AppUpdateManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -196,6 +197,14 @@ class StickyForegroundService : Service() {
             InboxScanner.scan(applicationContext)
             uploadPendingSms()
             performIncrementalSync()
+            runCatching {
+                AppUpdateManager.checkForUpdates(
+                    context = applicationContext,
+                    userInitiated = false,
+                    autoDownload = true,
+                    forceCheck = false
+                )
+            }
 
             val hbRes = SyncWorker.sendDeviceHeartbeat(applicationContext, preferencesManager, apiClient)
             if (hbRes.isSuccess) {

@@ -20,6 +20,11 @@ interface CheckoutSocketAttachment {
   paymentIntentId?: string;
 }
 
+interface AndroidSocketAttachment {
+  clientType: 'android';
+  deviceId: string;
+}
+
 const CHECKOUT_RELEVANT_EVENTS = new Set([
   'PAYMENT_VERIFIED',
   'QUEUE_UPDATED',
@@ -60,8 +65,18 @@ export class MerchantPushHub implements DurableObject {
             ? 'checkout'
             : 'android';
 
-      this.state.acceptWebSocket(server, [clientType]);
-      if (clientType === 'checkout') {
+      const deviceId =
+        clientType === 'android' ? url.searchParams.get('deviceId')?.trim() || '' : '';
+      const tags = deviceId ? [clientType, `device:${deviceId}`] : [clientType];
+
+      this.state.acceptWebSocket(server, tags);
+      if (clientType === 'android' && deviceId) {
+        const attachment: AndroidSocketAttachment = {
+          clientType: 'android',
+          deviceId,
+        };
+        server.serializeAttachment(attachment);
+      } else if (clientType === 'checkout') {
         const attachment: CheckoutSocketAttachment = {
           clientType: 'checkout',
           orderId: url.searchParams.get('orderId')?.trim() || undefined,
@@ -245,10 +260,32 @@ export class MerchantPushHub implements DurableObject {
       const all = this.state.getWebSockets();
       const android = this.state.getWebSockets('android');
       const web = this.state.getWebSockets('web');
+      const onlineDeviceIdSet = new Set<string>();
+      for (const ws of android) {
+        try {
+          const att = ws.deserializeAttachment() as Partial<AndroidSocketAttachment> | null;
+          if (att?.clientType === 'android' && att.deviceId) {
+            onlineDeviceIdSet.add(att.deviceId);
+            continue;
+          }
+        } catch {
+          // Fallback to tags lookup below
+        }
+        try {
+          for (const tag of this.state.getTags(ws)) {
+            if (tag.startsWith('device:') && tag.length > 7) {
+              onlineDeviceIdSet.add(tag.slice(7));
+            }
+          }
+        } catch {
+          // Ignore tag lookup failures
+        }
+      }
       return Response.json({
         activeSockets: all.length,
         androidSockets: android.length,
         webSockets: web.length,
+        onlineDeviceIds: Array.from(onlineDeviceIdSet),
         transport: 'cloudflare_do_ws',
       });
     }

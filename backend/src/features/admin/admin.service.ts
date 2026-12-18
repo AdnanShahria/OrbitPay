@@ -44,6 +44,7 @@ import { getMerchantPushHubStatus } from '../../router/push-hub';
 import type { Env } from '../../shared/types';
 import { formatPaymentIntentView } from '../payments/payments.service';
 import { listMerchantProjects } from '../projects/projects.service';
+import { getWalletsOverview } from '../wallets/wallets.service';
 import { recordAdminAudit, type AdminActor } from './admin-auth.service';
 import type {
   CreateProjectDTO,
@@ -800,7 +801,7 @@ export async function revokeAdminSession(db: AppDb, sessionId: string) {
 /**
  * Returns deep inspection telemetry for a single connected project/merchant.
  */
-export async function inspectAdminProject(db: AppDb, projectId: string) {
+export async function inspectAdminProject(db: AppDb, projectId: string, env?: Env) {
   await ensureRuntimeSchema(db);
   const merchantRes = await db
     .select()
@@ -816,13 +817,9 @@ export async function inspectAdminProject(db: AppDb, projectId: string) {
   const { deviceApiKeyHash: _deviceHash, apiKeyHash: _apiKeyHash, ...safeProject } = merchant;
   const merchantSlug = await resolveAndPersistMerchantSlug(db, merchant);
 
-  const [wallets, links, pendingIntentRows, recentTransactions, recentOrders, recentQueue, subProjects] =
+  const [walletsOverview, links, pendingIntentRows, recentTransactions, recentOrders, recentQueue, subProjects] =
     await Promise.all([
-      db
-        .select()
-        .from(merchantWallets)
-        .where(eq(merchantWallets.merchantId, projectId))
-        .orderBy(asc(merchantWallets.priorityOrder)),
+      getWalletsOverview(db, projectId, env),
       db
         .select()
         .from(paymentLinks)
@@ -869,7 +866,8 @@ export async function inspectAdminProject(db: AppDb, projectId: string) {
       slug: merchantSlug,
     },
     subProjects,
-    wallets,
+    wallets: walletsOverview.wallets,
+    devices: walletsOverview.devices,
     paymentLinks: links.map((link) => {
       const sp = link.projectId ? projectById.get(link.projectId) : undefined;
       return {
