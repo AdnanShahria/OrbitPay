@@ -8,6 +8,7 @@ import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.UnauthorizedException
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -67,12 +68,14 @@ object OrderSyncHelper {
     }
 
     private fun notifyUnseenOrder(context: Context, order: MerchantOrderDto) {
-        val title = context.getString(
+        val title = LocaleHelper.string(
+            context,
             R.string.core_notif_new_order_title,
             order.paymentMethod.uppercase(),
             order.externalOrderId
         )
-        val body = context.getString(
+        val body = LocaleHelper.string(
+            context,
             R.string.core_notif_new_order_body,
             String.format("%.0f", order.baseAmount)
         )

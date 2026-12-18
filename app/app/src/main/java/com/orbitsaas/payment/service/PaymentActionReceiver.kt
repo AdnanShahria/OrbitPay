@@ -11,6 +11,7 @@ import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.OrbitApiClient
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,11 +57,15 @@ class PaymentActionReceiver : BroadcastReceiver() {
                             actionId = actionId
                         )
                         res.onSuccess { data ->
-                            val suffix = if (data.webhookDispatched) " • Webhook dispatched" else ""
+                            val suffix = if (data.webhookDispatched) {
+                                LocaleHelper.string(appContext, R.string.feedback_webhook_dispatched_suffix)
+                            } else {
+                                ""
+                            }
                             postOutcomeStatusNotification(
                                 context = appContext,
                                 notificationId = notificationId,
-                                title = appContext.getString(R.string.notif_action_result_title),
+                                title = LocaleHelper.string(appContext, R.string.notif_action_result_title),
                                 body = "$actionLabel ($refLabel)$suffix"
                             )
                             DynamicPushDispatcher.notifyRefreshNeeded("action:$actionId")
@@ -68,8 +73,8 @@ class PaymentActionReceiver : BroadcastReceiver() {
                             postOutcomeStatusNotification(
                                 context = appContext,
                                 notificationId = notificationId,
-                                title = appContext.getString(R.string.notif_action_failed_title),
-                                body = "$actionLabel ($refLabel): ${err.message ?: "Error"}"
+                                title = LocaleHelper.string(appContext, R.string.notif_action_failed_title),
+                                body = "$actionLabel ($refLabel): ${err.message ?: LocaleHelper.string(appContext, R.string.feedback_unknown_error)}"
                             )
                         }
                     }
@@ -84,14 +89,14 @@ class PaymentActionReceiver : BroadcastReceiver() {
                         )
                         res.onSuccess {
                             val label = if (decision == "APPROVE") {
-                                appContext.getString(R.string.notif_action_approve)
+                                LocaleHelper.string(appContext, R.string.notif_action_approve)
                             } else {
-                                appContext.getString(R.string.notif_action_reject)
+                                LocaleHelper.string(appContext, R.string.notif_action_reject)
                             }
                             postOutcomeStatusNotification(
                                 context = appContext,
                                 notificationId = notificationId,
-                                title = appContext.getString(R.string.notif_action_result_title),
+                                title = LocaleHelper.string(appContext, R.string.notif_action_result_title),
                                 body = "$label • $refLabel"
                             )
                             DynamicPushDispatcher.notifyRefreshNeeded("resolve:$decision")
@@ -99,8 +104,8 @@ class PaymentActionReceiver : BroadcastReceiver() {
                             postOutcomeStatusNotification(
                                 context = appContext,
                                 notificationId = notificationId,
-                                title = appContext.getString(R.string.notif_action_failed_title),
-                                body = "$decision ($refLabel): ${err.message ?: "Error"}"
+                                title = LocaleHelper.string(appContext, R.string.notif_action_failed_title),
+                                body = "$decision ($refLabel): ${err.message ?: LocaleHelper.string(appContext, R.string.feedback_unknown_error)}"
                             )
                         }
                     }

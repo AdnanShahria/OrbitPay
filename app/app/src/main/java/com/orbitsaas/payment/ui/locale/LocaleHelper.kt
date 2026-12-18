@@ -1,17 +1,22 @@
 package com.orbitsaas.payment.ui.locale
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.telephony.TelephonyManager
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.LocaleListCompat
+import androidx.annotation.StringRes
+import com.orbitsaas.payment.widget.PendingPaymentsWidgetProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Manages per-app locale switching via AndroidX AppCompatDelegate and persists
- * the user's selected language tag ("system", "en", or "bn") in SharedPreferences.
- * Automatically defaults to Bengali ("bn") for Bangladesh devices and English ("en")
- * elsewhere unless the user explicitly overrides the language in Settings.
+ * Manages reactive in-app locale switching without forcing Activity recreation
+ * (eliminating black-screen flashes and route/state reloads when toggling বাংলা / EN)
+ * and persists the user's selected language tag ("en" or "bn") in SharedPreferences.
  */
 object LocaleHelper {
     const val LANG_SYSTEM = "system"
@@ -21,6 +26,9 @@ object LocaleHelper {
     private const val PREFS_NAME = "orbit_payment_preferences"
     private const val KEY_APP_LANGUAGE = "app_language"
     private const val KEY_EXPLICIT_LANGUAGE = "app_language_explicit"
+
+    private val _languageFlow = MutableStateFlow(LANG_BANGLA)
+    val languageFlow: StateFlow<String> = _languageFlow.asStateFlow()
 
     fun applyAutoCountryLocaleIfUnset(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -34,11 +42,8 @@ object LocaleHelper {
         }
 
         prefs.edit().putString(KEY_APP_LANGUAGE, targetTag).apply()
-        val currentLocales = AppCompatDelegate.getApplicationLocales()
-        val currentTags = currentLocales.toLanguageTags().lowercase(Locale.US)
-        if (!currentTags.startsWith(targetTag)) {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(targetTag))
-        }
+        Locale.setDefault(Locale(targetTag))
+        _languageFlow.value = targetTag
     }
 
     fun detectPreferredCountryLanguage(context: Context): String {
@@ -63,10 +68,7 @@ object LocaleHelper {
     }
 
     fun setLanguage(context: Context, tag: String) {
-        val normalized = when (tag.trim().lowercase(Locale.US)) {
-            LANG_ENGLISH -> LANG_ENGLISH
-            else -> LANG_BANGLA
-        }
+        val normalized = normalizeLanguageTag(tag)
 
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -74,22 +76,64 @@ object LocaleHelper {
             .putBoolean(KEY_EXPLICIT_LANGUAGE, true)
             .apply()
 
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(normalized))
+        Locale.setDefault(Locale(normalized))
+        _languageFlow.value = normalized
+
+        runCatching {
+            PendingPaymentsWidgetProvider.updateAllWidgets(context.applicationContext)
+        }
     }
 
     fun currentLanguage(context: Context): String {
-        val appLocales = AppCompatDelegate.getApplicationLocales()
-        if (!appLocales.isEmpty) {
-            val tags = appLocales.toLanguageTags().lowercase(Locale.US)
-            return if (tags.startsWith(LANG_ENGLISH)) LANG_ENGLISH else LANG_BANGLA
-        }
-
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasExplicitChoice = prefs.getBoolean(KEY_EXPLICIT_LANGUAGE, false)
         val saved = prefs.getString(KEY_APP_LANGUAGE, LANG_BANGLA)
             ?.trim()
             ?.lowercase(Locale.US)
-        return if (saved == LANG_ENGLISH) LANG_ENGLISH else LANG_BANGLA
+        val resolved = if (hasExplicitChoice && saved == LANG_ENGLISH) LANG_ENGLISH else LANG_BANGLA
+        if (_languageFlow.value != resolved) {
+            _languageFlow.value = resolved
+        }
+        return resolved
     }
 
     fun isBanglaActive(context: Context): Boolean = currentLanguage(context) == LANG_BANGLA
+
+    fun wrapContext(base: Context, tagOverride: String? = null): Context {
+        val targetTag = normalizeLanguageTag(tagOverride ?: currentLanguage(base))
+        val locale = Locale(targetTag)
+        Locale.setDefault(locale)
+        val config = Configuration(base.resources.configuration).apply {
+            setLocale(locale)
+            setLayoutDirection(locale)
+        }
+        return base.createConfigurationContext(config)
+    }
+
+    fun wrapActivityContext(activityBase: Context, tagOverride: String? = null): Context {
+        val localizedResources = wrapContext(activityBase, tagOverride).resources
+        return object : ContextWrapper(activityBase) {
+            override fun getResources(): Resources = localizedResources
+
+            override fun createConfigurationContext(overrideConfiguration: Configuration): Context {
+                return activityBase.createConfigurationContext(overrideConfiguration)
+            }
+        }
+    }
+
+    fun string(context: Context, @StringRes resId: Int, vararg formatArgs: Any): String {
+        val localized = wrapContext(context)
+        return if (formatArgs.isEmpty()) {
+            localized.getString(resId)
+        } else {
+            localized.getString(resId, *formatArgs)
+        }
+    }
+
+    private fun normalizeLanguageTag(tag: String?): String {
+        return when (tag?.trim()?.lowercase(Locale.US)) {
+            LANG_ENGLISH -> LANG_ENGLISH
+            else -> LANG_BANGLA
+        }
+    }
 }

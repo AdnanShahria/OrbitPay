@@ -1209,7 +1209,7 @@ private fun SearchOrderDetailSheet(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
         order.customerPhone?.takeIf { it.isNotBlank() }?.let {
-            Text("Phone: $it", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.search_detail_phone, it), style = MaterialTheme.typography.bodyMedium)
         }
         order.itemsSummary?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1304,10 +1304,10 @@ private fun SearchSmsDetailSheet(
             color = OrbitSemanticColors.statusGreen
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Text("TrxID: ${sms.trxId}", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-        Text("Sender: ${sms.senderNumber}", fontFamily = FontFamily.Monospace)
+        Text(stringResource(R.string.search_detail_trxid, sms.trxId), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.search_detail_sender, sms.senderNumber), fontFamily = FontFamily.Monospace)
         sms.externalOrderId?.takeIf { it.isNotBlank() }?.let {
-            Text("Order: #$it", fontFamily = FontFamily.Monospace)
+            Text(stringResource(R.string.search_detail_order, it), fontFamily = FontFamily.Monospace)
         }
         if (sms.receivedAtMs > 0L) {
             Text(formatFullTimestamp(sms.receivedAtMs), color = MaterialTheme.colorScheme.onSurfaceVariant)

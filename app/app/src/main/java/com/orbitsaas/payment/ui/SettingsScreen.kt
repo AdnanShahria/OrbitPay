@@ -101,7 +101,7 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val updateState by AppUpdateManager.state.collectAsState()
 
-    var selectedLanguage by remember { mutableStateOf(LocaleHelper.currentLanguage(context)) }
+    val selectedLanguage by LocaleHelper.languageFlow.collectAsState()
     var versionNoticeExpanded by remember { mutableStateOf(true) }
 
     val redFg = OrbitSemanticColors.statusRed
@@ -211,7 +211,6 @@ fun SettingsScreen(
                                         .heightIn(min = 44.dp)
                                         .clip(pillShape)
                                         .clickable {
-                                            selectedLanguage = tag
                                             LocaleHelper.setLanguage(context, tag)
                                         },
                                     shape = pillShape,

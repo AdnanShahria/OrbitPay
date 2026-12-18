@@ -10,6 +10,7 @@ import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
 import com.orbitsaas.payment.service.DynamicPushDispatcher
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -148,7 +149,7 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }.onFailure { err ->
-                val detail = err.message ?: getApplication<Application>().getString(R.string.history_detail_unknown)
+                val detail = err.message ?: LocaleHelper.string(getApplication(), R.string.history_detail_unknown)
                 _uiState.update {
                     it.copy(
                         isLoadingReviewIntents = false,
@@ -178,7 +179,7 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }.onFailure { err ->
-                val detail = err.message ?: getApplication<Application>().getString(R.string.history_detail_unknown)
+                val detail = err.message ?: LocaleHelper.string(getApplication(), R.string.history_detail_unknown)
                 _uiState.update {
                     it.copy(
                         isLoadingUnpaidOrders = false,
@@ -209,30 +210,36 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             result.onSuccess { data ->
+                val appCtx = getApplication<Application>()
                 val ref = data.paymentIntent?.externalRefId ?: intentId
                 val verb = when {
-                    decision.equals("UNVERIFY", ignoreCase = true) -> "marked unverified (correction)"
-                    decision.equals("APPROVE", ignoreCase = true) && isCorrection -> "marked verified (correction)"
-                    decision.equals("APPROVE", ignoreCase = true) -> "approved"
-                    else -> "rejected"
+                    decision.equals("UNVERIFY", ignoreCase = true) -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_unverified)
+                    decision.equals("APPROVE", ignoreCase = true) && isCorrection -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_verified_corr)
+                    decision.equals("APPROVE", ignoreCase = true) -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_approved)
+                    else -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_rejected)
                 }
                 _uiState.update {
                     it.copy(
                         actionInProgressIntentId = null,
-                        feedbackMessage = "Payment $ref $verb"
+                        feedbackMessage = LocaleHelper.string(appCtx, R.string.feedback_payment_resolved, ref, verb)
                     )
                 }
                 loadReviewIntents()
                 loadUnpaidOrders()
             }.onFailure { err ->
+                val appCtx = getApplication<Application>()
                 val rawMessage = err.message.orEmpty()
                 val isVersionConflict = rawMessage.contains("State version mismatch", ignoreCase = true) ||
                     rawMessage.contains("concurrently", ignoreCase = true) ||
                     rawMessage.contains("already", ignoreCase = true)
                 val friendlyMessage = if (isVersionConflict) {
-                    "This payment was already updated on the server. Refreshed latest status."
+                    LocaleHelper.string(appCtx, R.string.feedback_payment_conflict)
                 } else {
-                    "Resolve failed: ${rawMessage.ifBlank { "Unknown error" }}"
+                    LocaleHelper.string(
+                        appCtx,
+                        R.string.feedback_resolve_failed,
+                        rawMessage.ifBlank { LocaleHelper.string(appCtx, R.string.feedback_unknown_error) }
+                    )
                 }
                 _uiState.update {
                     it.copy(
@@ -256,7 +263,12 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 apiClient.triggerPaymentAction(intentId = intentId, actionId = actionId)
             }
             result.onSuccess { data ->
-                val syncSuffix = if (data.webhookDispatched) " · Webhook dispatched" else ""
+                val appCtx = getApplication<Application>()
+                val syncSuffix = if (data.webhookDispatched) {
+                    LocaleHelper.string(appCtx, R.string.feedback_webhook_dispatched_suffix)
+                } else {
+                    ""
+                }
                 _uiState.update {
                     it.copy(
                         actionInProgressIntentId = null,
@@ -265,10 +277,16 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 loadReviewIntents()
             }.onFailure { err ->
+                val appCtx = getApplication<Application>()
                 _uiState.update {
                     it.copy(
                         actionInProgressIntentId = null,
-                        feedbackMessage = "$actionLabel failed: ${err.message ?: "Unknown error"}"
+                        feedbackMessage = LocaleHelper.string(
+                            appCtx,
+                            R.string.feedback_action_failed,
+                            actionLabel,
+                            err.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error)
+                        )
                     )
                 }
             }
@@ -283,25 +301,41 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 apiClient.performOrderAction(externalOrderId, action)
             }
             result.onSuccess { data ->
+                val appCtx = getApplication<Application>()
                 val actionLabel = when (action.uppercase(Locale.US)) {
-                    "MARK_PAID" -> "marked Paid"
-                    "CONFIRM" -> "confirmed"
-                    "CANCEL" -> "cancelled"
+                    "MARK_PAID" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_paid)
+                    "CONFIRM" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_confirmed)
+                    "CANCEL" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_cancelled)
                     else -> action.lowercase(Locale.US)
                 }
-                val syncSuffix = if (data.webhookDispatched) " · Storefront updated" else ""
+                val syncSuffix = if (data.webhookDispatched) {
+                    LocaleHelper.string(appCtx, R.string.feedback_storefront_updated_suffix)
+                } else {
+                    ""
+                }
                 _uiState.update {
                     it.copy(
                         actionInProgressOrderId = null,
-                        feedbackMessage = "Order #$externalOrderId $actionLabel$syncSuffix"
+                        feedbackMessage = LocaleHelper.string(
+                            appCtx,
+                            R.string.feedback_order_updated,
+                            externalOrderId,
+                            actionLabel,
+                            syncSuffix
+                        )
                     )
                 }
                 loadUnpaidOrders()
             }.onFailure { err ->
+                val appCtx = getApplication<Application>()
                 _uiState.update {
                     it.copy(
                         actionInProgressOrderId = null,
-                        feedbackMessage = "Order update failed: ${err.message ?: "Unknown error"}"
+                        feedbackMessage = LocaleHelper.string(
+                            appCtx,
+                            R.string.feedback_order_update_failed,
+                            err.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error)
+                        )
                     )
                 }
             }
@@ -323,11 +357,12 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }.onFailure { err ->
-                val detail = err.message ?: getApplication<Application>().getString(R.string.history_detail_unknown)
+                val appCtx = getApplication<Application>()
+                val detail = err.message ?: LocaleHelper.string(appCtx, R.string.history_detail_unknown)
                 _uiState.update {
                     it.copy(
                         isLoadingUnclaimed = false,
-                        unclaimedError = getApplication<Application>().getString(R.string.verify_error_load, detail)
+                        unclaimedError = LocaleHelper.string(appCtx, R.string.verify_error_load, detail)
                     )
                 }
             }
@@ -414,11 +449,12 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }.onFailure { err ->
-                val detail = err.message ?: getApplication<Application>().getString(R.string.history_detail_unknown)
+                val appCtx = getApplication<Application>()
+                val detail = err.message ?: LocaleHelper.string(appCtx, R.string.history_detail_unknown)
                 _uiState.update {
                     it.copy(
                         isLoadingCandidates = false,
-                        candidatesError = getApplication<Application>().getString(R.string.verify_candidates_error, detail)
+                        candidatesError = LocaleHelper.string(appCtx, R.string.verify_candidates_error, detail)
                     )
                 }
             }
@@ -452,7 +488,9 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 apiClient.manualMatch(sms.id, trimmedOrderId, trimmedEmail)
             }
             result.onSuccess {
-                val msg = getApplication<Application>().getString(
+                val appCtx = getApplication<Application>()
+                val msg = LocaleHelper.string(
+                    appCtx,
                     R.string.verify_match_success,
                     sms.trxId,
                     trimmedOrderId
@@ -468,8 +506,9 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 onCompleted()
                 loadUnclaimed()
             }.onFailure { err ->
-                val detail = err.message ?: getApplication<Application>().getString(R.string.history_detail_unknown)
-                val msg = getApplication<Application>().getString(R.string.verify_match_failed, detail)
+                val appCtx = getApplication<Application>()
+                val detail = err.message ?: LocaleHelper.string(appCtx, R.string.history_detail_unknown)
+                val msg = LocaleHelper.string(appCtx, R.string.verify_match_failed, detail)
                 _uiState.update {
                     it.copy(
                         isSubmittingMatch = false,

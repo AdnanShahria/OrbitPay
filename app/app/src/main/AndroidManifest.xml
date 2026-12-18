@@ -38,6 +38,7 @@
         <!-- Main Host Activity -->
         <activity
             android:name=".ui.MainActivity"
+            android:configChanges="locale|layoutDirection|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.OrbitPayment"

@@ -18,6 +18,7 @@ import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.AppReleaseDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.ui.MainActivity
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -219,7 +220,7 @@ object AppUpdateManager {
                 Log.w(TAG, "Update check failed: ${err.message}")
                 _state.value = _state.value.copy(
                     status = if (userInitiated) UpdateStatus.ERROR else UpdateStatus.IDLE,
-                    errorMessage = if (userInitiated) (err.message ?: "Failed to check updates") else null,
+                    errorMessage = if (userInitiated) (err.message ?: LocaleHelper.string(context, R.string.update_err_check_failed)) else null,
                     lastCheckedAt = System.currentTimeMillis()
                 )
             }
@@ -236,7 +237,7 @@ object AppUpdateManager {
         if (target.downloadUrl.isBlank()) {
             _state.value = _state.value.copy(
                 status = UpdateStatus.ERROR,
-                errorMessage = "Missing APK download URL."
+                errorMessage = LocaleHelper.string(context, R.string.update_err_missing_url)
             )
             return
         }
@@ -250,14 +251,14 @@ object AppUpdateManager {
         if (!isHttps && !isDevLocal) {
             _state.value = _state.value.copy(
                 status = UpdateStatus.ERROR,
-                errorMessage = "Blocked insecure non-HTTPS APK update URL."
+                errorMessage = LocaleHelper.string(context, R.string.update_err_insecure_url)
             )
             return
         }
         if (target.sha256.isBlank()) {
             _state.value = _state.value.copy(
                 status = UpdateStatus.ERROR,
-                errorMessage = "Missing SHA-256 checksum for OTA update verification."
+                errorMessage = LocaleHelper.string(context, R.string.update_err_missing_sha)
             )
             return
         }
@@ -393,7 +394,7 @@ object AppUpdateManager {
                 Log.e(TAG, "APK download/verification failed: ${e.message}", e)
                 _state.value = _state.value.copy(
                     status = UpdateStatus.ERROR,
-                    errorMessage = e.message ?: "Failed to download update"
+                    errorMessage = e.message ?: LocaleHelper.string(appContext, R.string.update_err_download_failed)
                 )
             }
         }
@@ -518,7 +519,7 @@ object AppUpdateManager {
         if (!apkFile.exists()) {
             _state.value = _state.value.copy(
                 status = UpdateStatus.AVAILABLE,
-                errorMessage = "Cached APK missing. Please download again."
+                errorMessage = LocaleHelper.string(appContext, R.string.update_err_cached_missing)
             )
             return false
         }
@@ -591,7 +592,7 @@ object AppUpdateManager {
             Log.e(TAG, "Fallback APK installer launch failed: ${e.message}", e)
             _state.value = _state.value.copy(
                 status = UpdateStatus.ERROR,
-                errorMessage = e.message ?: "Unable to launch Android installer"
+                errorMessage = e.message ?: LocaleHelper.string(context, R.string.update_err_installer_launch)
             )
             false
         }
@@ -679,11 +680,11 @@ object AppUpdateManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val title = context.getString(R.string.update_notif_ready_title, release.versionName)
+        val title = LocaleHelper.string(context, R.string.update_notif_ready_title, release.versionName)
         val body = if (forceUpdate) {
-            context.getString(R.string.update_notif_required_body, release.versionName)
+            LocaleHelper.string(context, R.string.update_notif_required_body, release.versionName)
         } else {
-            context.getString(R.string.update_notif_ready_body, release.versionName)
+            LocaleHelper.string(context, R.string.update_notif_ready_body, release.versionName)
         }
 
         val notification = NotificationCompat.Builder(context, OrbitApplication.ORBIT_ALERT_CHANNEL)

@@ -31,6 +31,7 @@ import com.orbitsaas.payment.data.remote.UpdateWalletRequest
 import com.orbitsaas.payment.data.remote.WalletRotationDto
 import com.orbitsaas.payment.data.remote.WalletsOverviewSummaryDto
 import com.orbitsaas.payment.OrbitApplication
+import com.orbitsaas.payment.R
 import com.orbitsaas.payment.interceptors.InboxScanner
 import com.orbitsaas.payment.service.DynamicPushDispatcher
 import com.orbitsaas.payment.service.FcmTokenRegistrar
@@ -38,6 +39,7 @@ import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.PersistentOrderAlertManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import com.orbitsaas.payment.util.SimSlotReader
 import com.orbitsaas.payment.widget.PendingPaymentsWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -546,7 +548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _paymentLinks.value = emptyList()
         _projects.value = emptyList()
         _loginError.value = null
-        _feedbackMessage.value = "Signed out of ORBIT Hub."
+        _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_signed_out)
         PendingPaymentsWidgetProvider.saveAndRefresh(getApplication(), emptyList(), "")
         onComplete()
 
@@ -658,14 +660,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (existing.id == updated.id) updated else existing
                     }
                 }
+                val appCtx = getApplication<Application>()
                 val verb = when {
-                    decision.equals("UNVERIFY", ignoreCase = true) -> "marked unverified (correction)"
-                    decision.equals("APPROVE", ignoreCase = true) && isCorrection -> "marked verified (correction)"
-                    decision.equals("APPROVE", ignoreCase = true) -> "approved"
-                    else -> "rejected"
+                    decision.equals("UNVERIFY", ignoreCase = true) -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_unverified)
+                    decision.equals("APPROVE", ignoreCase = true) && isCorrection -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_verified_corr)
+                    decision.equals("APPROVE", ignoreCase = true) -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_approved)
+                    else -> LocaleHelper.string(appCtx, R.string.feedback_payment_verb_rejected)
                 }
                 val ref = data.paymentIntent?.externalRefId ?: intentId
-                _feedbackMessage.value = "Payment $ref $verb"
+                _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_payment_resolved, ref, verb)
                 refreshPaymentIntents()
                 refreshOrders()
                 refreshStatsFromServer(force = true)
@@ -673,14 +676,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
+                    val appCtx = getApplication<Application>()
                     val rawMessage = err.message.orEmpty()
                     val isVersionConflict = rawMessage.contains("State version mismatch", ignoreCase = true) ||
                         rawMessage.contains("concurrently", ignoreCase = true) ||
                         rawMessage.contains("already", ignoreCase = true)
                     _feedbackMessage.value = if (isVersionConflict) {
-                        "This payment was already updated on the server. Refreshed latest status."
+                        LocaleHelper.string(appCtx, R.string.feedback_payment_conflict)
                     } else {
-                        "Resolve failed: ${rawMessage.ifBlank { "Unknown error" }}"
+                        LocaleHelper.string(
+                            appCtx,
+                            R.string.feedback_resolve_failed,
+                            rawMessage.ifBlank { LocaleHelper.string(appCtx, R.string.feedback_unknown_error) }
+                        )
                     }
                     if (isVersionConflict) {
                         refreshPaymentIntents()
@@ -711,14 +719,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             result.onSuccess { data ->
-                val syncSuffix = if (data.webhookDispatched) " · Webhook dispatched" else ""
+                val appCtx = getApplication<Application>()
+                val syncSuffix = if (data.webhookDispatched) {
+                    LocaleHelper.string(appCtx, R.string.feedback_webhook_dispatched_suffix)
+                } else {
+                    ""
+                }
                 _feedbackMessage.value = "$actionLabel (${data.externalRefId})$syncSuffix"
                 refreshPaymentIntents()
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = "$actionLabel failed: ${err.message ?: "Unknown error"}"
+                    val appCtx = getApplication<Application>()
+                    _feedbackMessage.value = LocaleHelper.string(
+                        appCtx,
+                        R.string.feedback_action_failed,
+                        actionLabel,
+                        err.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error)
+                    )
                 }
             }
 
@@ -784,22 +803,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (existing.externalOrderId == updatedOrder.externalOrderId) updatedOrder else existing
                     }
                 }
+                val appCtx = getApplication<Application>()
                 val actionLabel = when (action.uppercase()) {
-                    "CONFIRM" -> "confirmed"
-                    "READY_TO_SHIP" -> "marked Ready to Ship"
-                    "SHIP" -> "marked Shipped"
-                    "MARK_PAID" -> "marked Paid"
-                    "CANCEL" -> "cancelled"
+                    "CONFIRM" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_confirmed)
+                    "READY_TO_SHIP" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_ready)
+                    "SHIP" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_shipped)
+                    "MARK_PAID" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_paid)
+                    "CANCEL" -> LocaleHelper.string(appCtx, R.string.feedback_order_action_cancelled)
                     else -> action.lowercase()
                 }
-                val syncSuffix = if (data.webhookDispatched) " · Storefront updated" else ""
-                _feedbackMessage.value = "Order #$externalOrderId $actionLabel$syncSuffix"
+                val syncSuffix = if (data.webhookDispatched) {
+                    LocaleHelper.string(appCtx, R.string.feedback_storefront_updated_suffix)
+                } else {
+                    ""
+                }
+                _feedbackMessage.value = LocaleHelper.string(
+                    appCtx,
+                    R.string.feedback_order_updated,
+                    externalOrderId,
+                    actionLabel,
+                    syncSuffix
+                )
                 refreshOrders()
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = "Order update failed: ${err.message ?: "Unknown error"}"
+                    val appCtx = getApplication<Application>()
+                    _feedbackMessage.value = LocaleHelper.string(
+                        appCtx,
+                        R.string.feedback_order_update_failed,
+                        err.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error)
+                    )
                 }
             }
 
@@ -814,8 +849,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isSyncing.value) return
 
         viewModelScope.launch {
+            val appCtx = getApplication<Application>()
             _isSyncing.value = true
-            _feedbackMessage.value = "Syncing with ORBIT Hub..."
+            _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_syncing)
 
             try {
                 withContext(Dispatchers.IO) {
@@ -840,21 +876,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (result.isSuccess) {
                             val res = result.getOrThrow()
                             database.smsDao().markUploaded(pending.map { it.id })
-                            _feedbackMessage.value = "Synced ${items.size} SMS (Verified: ${res.autoVerifiedCount})"
+                            _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_synced_sms, items.size, res.autoVerifiedCount)
                         } else {
                             val err = result.exceptionOrNull()
                             if (err is UnauthorizedException) {
                                 withContext(Dispatchers.Main) { handleUnauthorized(err.message) }
                                 return@withContext
                             }
-                            _feedbackMessage.value = "Sync error: ${err?.message}"
+                            _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_sync_error, err?.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error))
                         }
                     } else if (pending.isEmpty()) {
-                        _feedbackMessage.value = "Everything up to date."
+                        _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_up_to_date)
                     } else if (!preferences.isLoggedIn()) {
-                        _feedbackMessage.value = "Please sign in or configure Device Key."
+                        _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_sign_in_or_key)
                     } else {
-                        _feedbackMessage.value = "Refreshed orders & telemetry."
+                        _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_refreshed_telemetry)
                     }
 
                     if (preferences.isLoggedIn()) {
@@ -970,7 +1006,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             SilentWatchdogScheduler.scheduleNext(getApplication())
         }
 
-        _feedbackMessage.value = "Settings saved successfully."
+        _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_settings_saved)
         refreshStatsFromServer()
         refreshOrders()
         refreshPaymentIntents()
@@ -1129,13 +1165,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.onSuccess { created ->
                 _paymentLinks.value = listOf(created) + _paymentLinks.value
-                _feedbackMessage.value = "Payment link created"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_link_created)
                 onDone(true)
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to create payment link"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_link_create_failed)
                 }
                 onDone(false)
             }
@@ -1183,13 +1219,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.onSuccess { updated ->
                 _paymentLinks.value = _paymentLinks.value.map { if (it.id == updated.id) updated else it }
-                _feedbackMessage.value = "Payment link updated"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_link_updated)
                 onDone(true)
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to update payment link"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_link_update_failed)
                 }
                 onDone(false)
             }
@@ -1210,7 +1246,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to update payment link"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_link_update_failed)
                 }
             }
             _isLinkMutating.value = false
@@ -1226,12 +1262,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.onSuccess {
                 _paymentLinks.value = _paymentLinks.value.filterNot { it.id == linkId }
-                _feedbackMessage.value = "Payment link deleted"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_link_deleted)
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to delete payment link"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_link_delete_failed)
                 }
             }
             _isLinkMutating.value = false
@@ -1291,7 +1327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             result.onSuccess {
-                _feedbackMessage.value = "SIM number added"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_sim_added)
                 refreshWalletsOverview()
                 refreshPreflight()
                 onDone(true)
@@ -1299,7 +1335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to add SIM number"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_sim_add_failed)
                 }
                 onDone(false)
             }
@@ -1330,7 +1366,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             result.onSuccess {
-                _feedbackMessage.value = "SIM number updated"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_sim_updated)
                 refreshWalletsOverview()
                 refreshPreflight()
                 onDone(true)
@@ -1338,7 +1374,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to update SIM number"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_sim_update_failed)
                 }
                 onDone(false)
             }
@@ -1360,7 +1396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to update SIM status"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_sim_status_failed)
                 }
             }
             _isWalletMutating.value = false
@@ -1375,14 +1411,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 apiClient.updateWallet(walletId, UpdateWalletRequest(isPrimary = true))
             }
             result.onSuccess {
-                _feedbackMessage.value = "Primary SIM updated"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_sim_primary_updated)
                 refreshWalletsOverview()
                 refreshPreflight()
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to set primary SIM"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_sim_primary_failed)
                 }
             }
             _isWalletMutating.value = false
@@ -1397,14 +1433,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 apiClient.deleteWallet(walletId)
             }
             result.onSuccess {
-                _feedbackMessage.value = "SIM number removed"
+                _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_sim_removed)
                 refreshWalletsOverview()
                 refreshPreflight()
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
                 } else {
-                    _feedbackMessage.value = err.message ?: "Failed to remove SIM number"
+                    _feedbackMessage.value = err.message ?: LocaleHelper.string(getApplication(), R.string.feedback_sim_remove_failed)
                 }
             }
             _isWalletMutating.value = false

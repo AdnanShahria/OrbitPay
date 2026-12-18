@@ -25,6 +25,7 @@ import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.PushWebSocketClient
 import com.orbitsaas.payment.service.StickyForegroundService
 import com.orbitsaas.payment.service.WsPushState
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import com.orbitsaas.payment.util.SimSlotInfo
 import com.orbitsaas.payment.util.SimSlotReader
 import kotlinx.coroutines.Dispatchers
@@ -189,7 +190,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun runFullSystemCheck() {
         refreshStatus()
-        val ctx = getApplication<Application>()
+        val rawCtx = getApplication<Application>()
+        val ctx = LocaleHelper.wrapContext(rawCtx)
         if (!preferences.isLoggedIn()) {
             _preflightError.value = ctx.getString(R.string.diag_preflight_not_logged_in)
             return
@@ -200,7 +202,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             _isCheckingPreflight.value = true
             _preflightError.value = null
             val result = withContext(Dispatchers.IO) {
-                val request = SimSlotReader.buildPreflightCheckRequest(ctx, preferences)
+                val request = SimSlotReader.buildPreflightCheckRequest(rawCtx, preferences)
                 apiClient.runPreflightCheck(request)
             }
             result.onSuccess { data ->
@@ -214,7 +216,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun confirmSimNumber(slotIndex: Int, phoneNumber: String, carrierName: String) {
-        val ctx = getApplication<Application>()
+        val ctx = LocaleHelper.wrapContext(getApplication<Application>())
         val normalized = SimSlotReader.normalizeBdNumber(phoneNumber)
         if (normalized == null) {
             _feedbackMessage.value = ctx.getString(R.string.diag_sim_invalid_number)
@@ -238,16 +240,17 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun reconnectPushWebSocket() {
-        val ctx = getApplication<Application>()
+        val rawCtx = getApplication<Application>()
+        val ctx = LocaleHelper.wrapContext(rawCtx)
         if (!preferences.isLoggedIn()) {
             _feedbackMessage.value = ctx.getString(R.string.diag_ws_not_logged_in)
             return
         }
         runCatching {
             if (preferences.isForegroundServiceEnabled && preferences.isConfigured()) {
-                StickyForegroundService.reconnectWebSocket(ctx)
+                StickyForegroundService.reconnectWebSocket(rawCtx)
             } else {
-                ForegroundPushManager.reconnectNow(ctx)
+                ForegroundPushManager.reconnectNow(rawCtx)
             }
         }.onSuccess {
             _feedbackMessage.value = ctx.getString(R.string.diag_ws_reconnecting)
@@ -267,17 +270,18 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             _isRefreshingToken.value = false
             refreshStatus()
             _feedbackMessage.value = if (!token.isNullOrBlank()) {
-                getApplication<Application>().getString(R.string.diag_fcm_refreshed)
+                LocaleHelper.string(getApplication<Application>(), R.string.diag_fcm_refreshed)
             } else {
-                getApplication<Application>().getString(R.string.diag_fcm_refresh_failed)
+                LocaleHelper.string(getApplication<Application>(), R.string.diag_fcm_refresh_failed)
             }
         }
     }
 
     fun rescanInbox72h() {
         if (_isRescanning.value) return
-        val ctx = getApplication<Application>()
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+        val rawCtx = getApplication<Application>()
+        val ctx = LocaleHelper.wrapContext(rawCtx)
+        if (ContextCompat.checkSelfPermission(rawCtx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
             _feedbackMessage.value = ctx.getString(R.string.diag_rescan_permission_needed)
             return
         }
@@ -286,7 +290,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             _isRescanning.value = true
             val sinceMs = System.currentTimeMillis() - 72L * 3600L * 1000L
             val result = withContext(Dispatchers.IO) {
-                runCatching { InboxScanner.scan(ctx, sinceMs) }
+                runCatching { InboxScanner.scan(rawCtx, sinceMs) }
             }
             _isRescanning.value = false
             refreshStatus()

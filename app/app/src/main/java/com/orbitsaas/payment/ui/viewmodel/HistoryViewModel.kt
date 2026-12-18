@@ -10,6 +10,7 @@ import com.orbitsaas.payment.data.local.SmsEntity
 import com.orbitsaas.payment.data.remote.LedgerDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.ui.components.parseIsoEpochMs
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -228,8 +229,9 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
                 _serverTotal.value = page.total
                 _serverError.value = null
             }.onFailure { err ->
-                val detail = err.message ?: getApplication<Application>().getString(R.string.history_detail_unknown)
-                _serverError.value = getApplication<Application>().getString(R.string.history_error_prefix, detail)
+                val appCtx = getApplication<Application>()
+                val detail = err.message ?: LocaleHelper.string(appCtx, R.string.history_detail_unknown)
+                _serverError.value = LocaleHelper.string(appCtx, R.string.history_error_prefix, detail)
             }
 
             _isServerLoading.value = false

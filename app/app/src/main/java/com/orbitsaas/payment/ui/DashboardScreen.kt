@@ -62,6 +62,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -293,7 +294,8 @@ fun DashboardScreen(
             // 0. Quick Global Search Bar + Language Toggle (right below Settings button)
             item {
                 val context = LocalContext.current
-                var isBangla by remember { mutableStateOf(LocaleHelper.isBanglaActive(context)) }
+                val activeLanguage by LocaleHelper.languageFlow.collectAsState()
+                val isBangla = activeLanguage == LocaleHelper.LANG_BANGLA
                 val searchShape = RoundedCornerShape(12.dp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -338,7 +340,6 @@ fun DashboardScreen(
                     LanguageTogglePill(
                         isBangla = isBangla,
                         onSelectBangla = { wantBangla ->
-                            isBangla = wantBangla
                             LocaleHelper.setLanguage(
                                 context,
                                 if (wantBangla) LocaleHelper.LANG_BANGLA else LocaleHelper.LANG_ENGLISH

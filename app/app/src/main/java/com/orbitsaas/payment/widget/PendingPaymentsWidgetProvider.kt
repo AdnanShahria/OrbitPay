@@ -16,6 +16,7 @@ import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
 import com.orbitsaas.payment.service.DynamicPushDispatcher
 import com.orbitsaas.payment.ui.MainActivity
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -150,16 +151,17 @@ class PendingPaymentsWidgetProvider : AppWidgetProvider() {
             intents: List<PaymentIntentDto>,
             storeName: String
         ) {
+            val localizedCtx = LocaleHelper.wrapContext(context)
             val pending = intents.filter {
                 it.status.uppercase(Locale.US) in PENDING_STATUSES
             }
             val mappedItems = pending.take(2).map { intent ->
-                val title = com.orbitsaas.payment.ui.components.formatBusinessIntentTitle(context, intent)
+                val title = com.orbitsaas.payment.ui.components.formatBusinessIntentTitle(localizedCtx, intent)
                 val providerText = intent.provider?.takeIf { it.isNotBlank() } ?: "MFS"
                 val statusLabel = when (intent.status.uppercase(Locale.US)) {
-                    "MANUAL_REVIEW_REQUIRED" -> context.getString(R.string.intent_status_manual_review)
-                    "WAITING_FOR_SMS" -> context.getString(R.string.intent_status_waiting_sms)
-                    else -> context.getString(R.string.intent_status_open)
+                    "MANUAL_REVIEW_REQUIRED" -> localizedCtx.getString(R.string.intent_status_manual_review)
+                    "WAITING_FOR_SMS" -> localizedCtx.getString(R.string.intent_status_waiting_sms)
+                    else -> localizedCtx.getString(R.string.intent_status_open)
                 }
                 val metaParts = buildList {
                     add(providerText)
@@ -235,15 +237,16 @@ class PendingPaymentsWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int
         ) {
+            val localizedCtx = LocaleHelper.wrapContext(context)
             val snapshot = loadSnapshot(context)
             val views = RemoteViews(context.packageName, R.layout.widget_pending_payments)
 
-            val subtitleText = snapshot.storeName.ifBlank { context.getString(R.string.app_name) }
-            views.setTextViewText(R.id.widget_title, context.getString(R.string.widget_pending_title))
+            val subtitleText = snapshot.storeName.ifBlank { localizedCtx.getString(R.string.app_name) }
+            views.setTextViewText(R.id.widget_title, localizedCtx.getString(R.string.widget_pending_title))
             views.setTextViewText(R.id.widget_subtitle, subtitleText)
             views.setTextViewText(
                 R.id.widget_count_badge,
-                context.getString(R.string.widget_pending_count_badge, snapshot.pendingCount)
+                localizedCtx.getString(R.string.widget_pending_count_badge, snapshot.pendingCount)
             )
             views.setInt(
                 R.id.widget_count_badge,

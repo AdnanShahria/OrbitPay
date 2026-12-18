@@ -13,6 +13,7 @@ import com.orbitsaas.payment.data.local.OrbitDatabase
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.data.remote.DynamicPaymentActionDto
 import com.orbitsaas.payment.ui.MainActivity
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 import com.orbitsaas.payment.update.AppUpdateManager
 import com.orbitsaas.payment.widget.PendingPaymentsWidgetProvider
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -201,7 +202,7 @@ object DynamicPushDispatcher {
             PersistentOrderAlertManager.recordAndShow(
                 context = appContext,
                 refKey = refKey,
-                title = resolvedTitle.ifBlank { appContext.getString(R.string.app_name) },
+                title = resolvedTitle.ifBlank { LocaleHelper.string(appContext, R.string.app_name) },
                 body = resolvedBody,
                 paymentIntentId = paymentIntentId,
                 externalRefId = externalRefId,
@@ -231,7 +232,7 @@ object DynamicPushDispatcher {
 
         val builder = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_stat_orbit)
-            .setContentTitle(resolvedTitle.ifBlank { appContext.getString(R.string.app_name) })
+            .setContentTitle(resolvedTitle.ifBlank { LocaleHelper.string(appContext, R.string.app_name) })
             .setContentText(resolvedBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(resolvedBody))
             .setPriority(priority)
@@ -301,7 +302,7 @@ object DynamicPushDispatcher {
                     externalRefId = externalRefId,
                     decision = "APPROVE"
                 )
-                builder.addAction(0, appContext.getString(R.string.notif_action_approve), approvePi)
+                builder.addAction(0, LocaleHelper.string(appContext, R.string.notif_action_approve), approvePi)
                 actionCount++
 
                 val rejectPi = PaymentActionReceiver.createResolvePendingIntent(
@@ -312,7 +313,7 @@ object DynamicPushDispatcher {
                     externalRefId = externalRefId,
                     decision = "REJECT"
                 )
-                builder.addAction(0, appContext.getString(R.string.notif_action_reject), rejectPi)
+                builder.addAction(0, LocaleHelper.string(appContext, R.string.notif_action_reject), rejectPi)
                 actionCount++
             }
         }
@@ -327,7 +328,7 @@ object DynamicPushDispatcher {
                 viewIntent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            builder.addAction(0, appContext.getString(R.string.notif_action_open_admin), viewPi)
+            builder.addAction(0, LocaleHelper.string(appContext, R.string.notif_action_open_admin), viewPi)
         }
     }
 
@@ -379,9 +380,9 @@ object DynamicPushDispatcher {
             val paymentMethod = (data["paymentMethod"] ?: data["method"] ?: "COD").uppercase()
             val amount = (data["amount"] ?: data["baseAmount"]).orEmpty().trim()
             val prefix = if (effectiveEvent == "order.action_required") {
-                appContext.getString(R.string.core_notif_action_required_prefix, paymentMethod)
+                LocaleHelper.string(appContext, R.string.core_notif_action_required_prefix, paymentMethod)
             } else {
-                appContext.getString(R.string.core_notif_new_order_prefix, paymentMethod)
+                LocaleHelper.string(appContext, R.string.core_notif_new_order_prefix, paymentMethod)
             }
             return buildString {
                 append(prefix)
@@ -391,13 +392,14 @@ object DynamicPushDispatcher {
         }
 
         if (effectiveEvent == "payment.verified") {
-            return appContext.getString(
+            return LocaleHelper.string(
+                appContext,
                 R.string.core_notif_verified_title,
                 provider.ifBlank { "MFS" }
             )
         }
 
-        return appName.ifBlank { appContext.getString(R.string.app_name) }
+        return appName.ifBlank { LocaleHelper.string(appContext, R.string.app_name) }
     }
 
     private fun buildDynamicBody(
@@ -433,7 +435,7 @@ object DynamicPushDispatcher {
             return fallbackBody
         }
         val customerName = data["customerName"]?.trim().orEmpty()
-        return if (customerName.isNotBlank()) customerName else appContext.getString(R.string.core_notif_order_tap_review)
+        return if (customerName.isNotBlank()) customerName else LocaleHelper.string(appContext, R.string.core_notif_order_tap_review)
     }
 
     private fun resolveReadableRef(

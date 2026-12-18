@@ -10,6 +10,7 @@ import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.local.PreferencesManager
 import com.orbitsaas.payment.ui.MainActivity
+import com.orbitsaas.payment.ui.locale.LocaleHelper
 
 /**
  * Manages a single consolidated, tap-to-clear persistent notification for new and confirmed orders.
@@ -72,24 +73,25 @@ object PersistentOrderAlertManager {
         if (pendingCount <= 0) return
 
         val latestTitle = prefs.pendingOrderAlertTitle.ifBlank {
-            appContext.getString(R.string.app_name)
+            LocaleHelper.string(appContext, R.string.app_name)
         }
         val latestBody = prefs.pendingOrderAlertBody.ifBlank {
-            appContext.getString(R.string.core_notif_order_tap_review)
+            LocaleHelper.string(appContext, R.string.core_notif_order_tap_review)
         }
 
         val displayTitle = if (pendingCount > 1) {
-            appContext.getString(R.string.notif_order_alert_multi_title, pendingCount)
+            LocaleHelper.string(appContext, R.string.notif_order_alert_multi_title, pendingCount)
         } else {
             latestTitle
         }
         val displayBody = if (pendingCount > 1) {
-            appContext.getString(
+            LocaleHelper.string(
+                appContext,
                 R.string.notif_order_alert_multi_body,
                 "$latestTitle — $latestBody"
             )
         } else {
-            "$latestBody • ${appContext.getString(R.string.notif_order_alert_single_hint)}"
+            "$latestBody • ${LocaleHelper.string(appContext, R.string.notif_order_alert_single_hint)}"
         }
 
         val tapIntent = Intent(appContext, MainActivity::class.java).apply {
