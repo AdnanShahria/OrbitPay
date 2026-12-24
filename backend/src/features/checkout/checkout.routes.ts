@@ -205,19 +205,74 @@ router.post('/resolve', authMerchantOrDeviceMiddleware, async (c) => {
 });
 
 /**
+ * Verify optional checkout session token for full status payloads.
+ * Returns true if valid and scoped to `(merchantId, orderId)`.
+ * Throws UnauthorizedError if a token is supplied but invalid/expired/mismatched.
+ */
+async function verifyOptionalStatusToken(
+  db: any,
+  token: string,
+  merchantId: string,
+  orderId: string
+): Promise<boolean> {
+  if (!token) return false;
+  const merchantRes = await db
+    .select()
+    .from(merchants)
+    .where(and(eq(merchants.id, merchantId), eq(merchants.isActive, true)))
+    .limit(1);
+  const merchant = merchantRes[0];
+  if (!merchant) {
+    throw new UnauthorizedError('Merchant not found or inactive');
+  }
+  const claims = await verifySignedSessionToken<{
+    merchantId?: string;
+    orderId?: string;
+    externalRefId?: string;
+    exp?: number;
+  }>(token, merchant.webhookSecret);
+  if (
+    !claims ||
+    claims.merchantId !== merchant.id ||
+    (typeof claims.exp === 'number' && Date.now() > claims.exp)
+  ) {
+    throw new UnauthorizedError('Invalid or expired checkout token');
+  }
+  const tokenOrderId = String(claims.orderId || claims.externalRefId || '').trim();
+  if (tokenOrderId && tokenOrderId !== orderId) {
+    throw new UnauthorizedError('Checkout token does not match requested order');
+  }
+  return true;
+}
+
+/**
  * GET /api/v1/checkout/status
  */
 router.get('/status', async (c) => {
   const db = c.get('db');
   const orderId = c.req.query('orderId');
   const merchantId = c.req.query('merchantId');
+  const authHeader = c.req.header('authorization') || '';
+  const token = (
+    c.req.query('token')?.trim() ||
+    (authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '')
+  );
 
   if (!orderId || !merchantId) {
     return c.json({ success: false, error: 'Query parameters orderId and merchantId are required' }, 400);
   }
 
+  const isVerified = await verifyOptionalStatusToken(db, token, merchantId, orderId);
   const statusResult = await getCheckoutStatus(db, merchantId, orderId);
-  return c.json(statusResult);
+  if (isVerified) {
+    return c.json(statusResult);
+  }
+  // Strip potentially sensitive fields on unauthenticated status polling (fixes NEW-1)
+  return c.json({
+    success: (statusResult as any)?.success ?? true,
+    status: (statusResult as any)?.status ?? (statusResult as any)?.data?.status ?? null,
+    orderId,
+  });
 });
 
 /**
@@ -347,13 +402,29 @@ router.get('/status/:orderId', async (c) => {
   const db = c.get('db');
   const orderId = c.req.param('orderId');
   const merchantId = c.req.query('merchantId');
+  const authHeader = c.req.header('authorization') || '';
+  const token = (
+    c.req.query('token')?.trim() ||
+    (authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '')
+  );
 
   if (!merchantId) {
     return c.json({ success: false, error: 'Query parameter merchantId is required' }, 400);
   }
 
+  const isVerified = await verifyOptionalStatusToken(db, token, merchantId, orderId);
   const statusResult = await getCheckoutStatus(db, merchantId, orderId);
-  return c.json({ success: true, data: statusResult });
+  if (isVerified) {
+    return c.json({ success: true, data: statusResult });
+  }
+  // Strip potentially sensitive fields on unauthenticated status polling (fixes NEW-1)
+  return c.json({
+    success: true,
+    data: {
+      status: (statusResult as any)?.status ?? (statusResult as any)?.data?.status ?? null,
+      orderId,
+    },
+  });
 });
 
 export default router;

@@ -27,12 +27,34 @@ export interface RealtimeEvent {
 export type RealtimeListener = (event: RealtimeEvent) => void;
 
 class RealtimeHub {
-  private listeners: Set<RealtimeListener> = new Set();
+  private scopedListeners: Map<string, Set<RealtimeListener>> = new Map();
+  private globalListeners: Set<RealtimeListener> = new Set();
 
-  subscribe(listener: RealtimeListener): () => void {
-    this.listeners.add(listener);
+  /**
+   * Subscribe to realtime events. Passing `merchantId` (or `ADMIN_PUSH_HUB_ROOM_ID`)
+   * isolates delivery inside this isolate so cross-merchant events never leak.
+   */
+  subscribe(listener: RealtimeListener, merchantId?: string): () => void {
+    if (merchantId && merchantId.trim()) {
+      const key = merchantId.trim();
+      let set = this.scopedListeners.get(key);
+      if (!set) {
+        set = new Set();
+        this.scopedListeners.set(key, set);
+      }
+      set.add(listener);
+      return () => {
+        const current = this.scopedListeners.get(key);
+        if (current) {
+          current.delete(listener);
+          if (current.size === 0) this.scopedListeners.delete(key);
+        }
+      };
+    }
+
+    this.globalListeners.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      this.globalListeners.delete(listener);
     };
   }
 
@@ -50,7 +72,32 @@ class RealtimeHub {
       timestamp: new Date().toISOString(),
     };
 
-    for (const listener of this.listeners) {
+    if (derivedMerchantId) {
+      const merchantSet = this.scopedListeners.get(derivedMerchantId);
+      if (merchantSet) {
+        for (const listener of merchantSet) {
+          try {
+            listener(event);
+          } catch (err) {
+            console.warn('Realtime listener error:', err);
+          }
+        }
+      }
+      if (ADMIN_BUSINESS_EVENTS.has(type)) {
+        const adminSet = this.scopedListeners.get(ADMIN_PUSH_HUB_ROOM_ID);
+        if (adminSet) {
+          for (const listener of adminSet) {
+            try {
+              listener(event);
+            } catch (err) {
+              console.warn('Realtime listener error:', err);
+            }
+          }
+        }
+      }
+    }
+
+    for (const listener of this.globalListeners) {
       try {
         listener(event);
       } catch (err) {
@@ -60,7 +107,11 @@ class RealtimeHub {
   }
 
   get subscriberCount(): number {
-    return this.listeners.size;
+    let total = this.globalListeners.size;
+    for (const set of this.scopedListeners.values()) {
+      total += set.size;
+    }
+    return total;
   }
 }
 
