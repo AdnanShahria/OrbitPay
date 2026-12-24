@@ -44,7 +44,14 @@ object OrderSyncHelper {
                                 trxId = event.trxId,
                                 externalOrderId = event.externalOrderId
                             )
-                            if (preferencesManager.markOrderSeen("trx_verified_${event.trxId}")) {
+                            val trxRef = "trx_${event.trxId}"
+                            val orderRef = event.externalOrderId.takeIf { it.isNotBlank() }?.let { "order_$it" }
+                            val related = listOfNotNull(trxRef, orderRef)
+                            val eventKey = "trx_verified_${event.trxId}"
+                            if (preferencesManager.markOrderSeen(eventKey) &&
+                                preferencesManager.markNotificationEventSeen(eventKey) &&
+                                !preferencesManager.isAnyNotificationHandled(related)
+                            ) {
                                 notifyVerifiedPayment(appContext, event)
                             }
                         }
@@ -52,17 +59,25 @@ object OrderSyncHelper {
 
                     for (order in syncData.orders) {
                         if (order.externalOrderId.isBlank()) continue
+                        val orderRef = "order_${order.externalOrderId}"
+                        if (preferencesManager.isNotificationHandled(orderRef)) {
+                            preferencesManager.markOrderSeen(order.externalOrderId)
+                            preferencesManager.markOrderSeen("order_confirmed_${order.externalOrderId}")
+                            continue
+                        }
                         val firstTimeOrder = preferencesManager.markOrderSeen(order.externalOrderId)
                         val isConfirmedOrPaid =
                             order.orderStatus.equals("CONFIRMED", ignoreCase = true) ||
                                 order.paymentStatus.equals("PAID", ignoreCase = true)
-                        if (firstTimeOrder) {
+                        if (firstTimeOrder && preferencesManager.markNotificationEventSeen("order_created_${order.externalOrderId}")) {
                             if (isConfirmedOrPaid) {
                                 preferencesManager.markOrderSeen("order_confirmed_${order.externalOrderId}")
+                                preferencesManager.markNotificationEventSeen("order_confirmed_${order.externalOrderId}")
                             }
                             notifyUnseenOrder(appContext, order)
                         } else if (isConfirmedOrPaid &&
-                            preferencesManager.markOrderSeen("order_confirmed_${order.externalOrderId}")
+                            preferencesManager.markOrderSeen("order_confirmed_${order.externalOrderId}") &&
+                            preferencesManager.markNotificationEventSeen("order_confirmed_${order.externalOrderId}")
                         ) {
                             notifyConfirmedOrder(appContext, order)
                         }
@@ -70,7 +85,15 @@ object OrderSyncHelper {
 
                     for (reviewIntent in syncData.reviewIntents) {
                         val key = reviewIntent.id.ifBlank { reviewIntent.externalRefId }
-                        if (key.isNotBlank() && preferencesManager.markOrderSeen("intent_review_$key")) {
+                        val intentRef = reviewIntent.id.takeIf { it.isNotBlank() }?.let { "intent_$it" }
+                        val orderRef = reviewIntent.externalRefId.takeIf { it.isNotBlank() }?.let { "order_$it" }
+                        val related = listOfNotNull(intentRef, orderRef)
+                        val eventKey = "intent_review_$key"
+                        if (key.isNotBlank() &&
+                            preferencesManager.markOrderSeen(eventKey) &&
+                            preferencesManager.markNotificationEventSeen(eventKey) &&
+                            !preferencesManager.isAnyNotificationHandled(related)
+                        ) {
                             notifyManualReviewIntent(appContext, reviewIntent)
                         }
                     }

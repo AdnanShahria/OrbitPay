@@ -258,12 +258,43 @@ class OrbitApiClient(
 
     /**
      * Ingests a batch of captured SMS records into ORBIT Central Hub.
+     * Automatically chunks large batches into slices of [INGEST_BATCH_CHUNK_SIZE] (4)
+     * so every request stays safely within Cloudflare Workers Free 50-subrequest limit.
      */
     suspend fun ingestBatch(items: List<IngestSmsItem>): Result<IngestResponse> {
         if (items.isEmpty()) {
             return Result.success(IngestResponse(success = true, message = "Empty batch"))
         }
 
+        if (items.size > INGEST_BATCH_CHUNK_SIZE) {
+            var totalIngested = 0
+            var totalAutoVerified = 0
+            var totalFlagged = 0
+            var lastMessage = ""
+            for (chunk in items.chunked(INGEST_BATCH_CHUNK_SIZE)) {
+                val chunkRes = ingestSingleChunk(chunk)
+                if (chunkRes.isFailure) return chunkRes
+                val data = chunkRes.getOrThrow()
+                totalIngested += data.ingestedCount
+                totalAutoVerified += data.autoVerifiedCount
+                totalFlagged += data.flaggedCount
+                lastMessage = data.message
+            }
+            return Result.success(
+                IngestResponse(
+                    success = true,
+                    ingestedCount = totalIngested,
+                    autoVerifiedCount = totalAutoVerified,
+                    flaggedCount = totalFlagged,
+                    message = lastMessage
+                )
+            )
+        }
+
+        return ingestSingleChunk(items)
+    }
+
+    private suspend fun ingestSingleChunk(items: List<IngestSmsItem>): Result<IngestResponse> {
         return runCatching {
             val url = "$baseUrl/api/v1/device/ingest"
             val payload = IngestSmsBatchRequest(
@@ -900,6 +931,7 @@ class OrbitApiClient(
 
     companion object {
         private const val TAG = "OrbitApiClient"
+        const val INGEST_BATCH_CHUNK_SIZE = 4
         private val USER_AGENT = "OrbitPay-Android/${BuildConfig.VERSION_NAME}"
     }
 }

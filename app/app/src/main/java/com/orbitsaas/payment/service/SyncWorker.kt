@@ -56,42 +56,52 @@ class SyncWorker(
             Log.d(TAG, "Pending SMS uploads to ingest: ${pendingUploads.size}")
 
             if (pendingUploads.isNotEmpty()) {
-                val ingestItems = pendingUploads.map { entity ->
-                    IngestSmsItem(
-                        provider = entity.provider,
-                        trxId = entity.trxId,
-                        amount = entity.amount,
-                        senderNumber = entity.senderNumber,
-                        rawSms = entity.rawSms,
-                        receivedAt = entity.receivedAt,
-                        smsSender = entity.smsSender.ifBlank { null },
-                        source = entity.source,
-                        simSlotIndex = entity.simSlotIndex,
-                        receiverNumber = entity.receiverNumber
-                    )
-                }
+                var totalUploaded = 0
+                var totalAutoVerified = 0
+                var totalFlagged = 0
+                for (chunk in pendingUploads.chunked(OrbitApiClient.INGEST_BATCH_CHUNK_SIZE)) {
+                    val ingestItems = chunk.map { entity ->
+                        IngestSmsItem(
+                            provider = entity.provider,
+                            trxId = entity.trxId,
+                            amount = entity.amount,
+                            senderNumber = entity.senderNumber,
+                            rawSms = entity.rawSms,
+                            receivedAt = entity.receivedAt,
+                            smsSender = entity.smsSender.ifBlank { null },
+                            source = entity.source,
+                            simSlotIndex = entity.simSlotIndex,
+                            receiverNumber = entity.receiverNumber
+                        )
+                    }
 
-                val result = apiClient.ingestBatch(ingestItems)
-                if (result.isSuccess) {
-                    val response = result.getOrThrow()
-                    val uploadedIds = pendingUploads.map { it.id }
-                    database.smsDao().markUploaded(uploadedIds)
+                    val result = apiClient.ingestBatch(ingestItems)
+                    if (result.isSuccess) {
+                        val response = result.getOrThrow()
+                        database.smsDao().markUploaded(chunk.map { it.id })
+                        totalUploaded += chunk.size
+                        totalAutoVerified += response.autoVerifiedCount
+                        totalFlagged += response.flaggedCount
+                    } else {
+                        val err = result.exceptionOrNull()
+                        if (err is UnauthorizedException) {
+                            Log.w(TAG, "Background ingest returned 401 Unauthorized; clearing stale session.")
+                            preferencesManager.clearAuthSession()
+                            StickyForegroundService.stopService(applicationContext)
+                            return@withContext Result.failure()
+                        }
+                        Log.e(TAG, "Ingest chunk failed (uploaded $totalUploaded/${pendingUploads.size}): ${err?.message}")
+                        if (runAttemptCount < 5) {
+                            return@withContext Result.retry()
+                        }
+                        break
+                    }
+                }
+                if (totalUploaded > 0) {
                     Log.i(
                         TAG,
-                        "Successfully ingested ${ingestItems.size} transactions. Auto-verified: ${response.autoVerifiedCount}, Flagged: ${response.flaggedCount}"
+                        "Successfully ingested $totalUploaded/${pendingUploads.size} transactions. Auto-verified: $totalAutoVerified, Flagged: $totalFlagged"
                     )
-                } else {
-                    val err = result.exceptionOrNull()
-                    if (err is UnauthorizedException) {
-                        Log.w(TAG, "Background ingest returned 401 Unauthorized; clearing stale session.")
-                        preferencesManager.clearAuthSession()
-                        StickyForegroundService.stopService(applicationContext)
-                        return@withContext Result.failure()
-                    }
-                    Log.e(TAG, "Ingest failed: ${err?.message}")
-                    if (runAttemptCount < 5) {
-                        return@withContext Result.retry()
-                    }
                 }
             }
 

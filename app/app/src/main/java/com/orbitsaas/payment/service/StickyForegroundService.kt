@@ -232,25 +232,30 @@ class StickyForegroundService : Service() {
         val pending = db.smsDao().getPendingUploads()
         if (pending.isEmpty()) return
 
-        val ingestItems = pending.map { entity ->
-            IngestSmsItem(
-                provider = entity.provider,
-                trxId = entity.trxId,
-                amount = entity.amount,
-                senderNumber = entity.senderNumber,
-                rawSms = entity.rawSms,
-                receivedAt = entity.receivedAt,
-                smsSender = entity.smsSender.ifBlank { null },
-                source = entity.source,
-                simSlotIndex = entity.simSlotIndex,
-                receiverNumber = entity.receiverNumber
-            )
-        }
-        val result = apiClient.ingestBatch(ingestItems)
-        if (result.isSuccess) {
-            db.smsDao().markUploaded(pending.map { it.id })
-        } else if (result.exceptionOrNull() is UnauthorizedException) {
-            handleUnauthorizedAndStop()
+        for (chunk in pending.chunked(OrbitApiClient.INGEST_BATCH_CHUNK_SIZE)) {
+            val ingestItems = chunk.map { entity ->
+                IngestSmsItem(
+                    provider = entity.provider,
+                    trxId = entity.trxId,
+                    amount = entity.amount,
+                    senderNumber = entity.senderNumber,
+                    rawSms = entity.rawSms,
+                    receivedAt = entity.receivedAt,
+                    smsSender = entity.smsSender.ifBlank { null },
+                    source = entity.source,
+                    simSlotIndex = entity.simSlotIndex,
+                    receiverNumber = entity.receiverNumber
+                )
+            }
+            val result = apiClient.ingestBatch(ingestItems)
+            if (result.isSuccess) {
+                db.smsDao().markUploaded(chunk.map { it.id })
+            } else if (result.exceptionOrNull() is UnauthorizedException) {
+                handleUnauthorizedAndStop()
+                return
+            } else {
+                break
+            }
         }
     }
 

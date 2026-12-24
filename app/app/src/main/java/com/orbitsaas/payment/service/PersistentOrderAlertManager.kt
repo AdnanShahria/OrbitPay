@@ -13,10 +13,9 @@ import com.orbitsaas.payment.ui.MainActivity
 import com.orbitsaas.payment.ui.locale.LocaleHelper
 
 /**
- * Manages a single consolidated, tap-to-clear persistent notification for new and confirmed orders.
- * - Cannot be dismissed by swiping or "Clear All" (setOngoing + deleteIntent re-posts immediately).
- * - Consolidates 1..N incoming/confirmed orders into one alert so tapping once opens the app
- *   and clears the entire pending order alert queue at once.
+ * Manages a single consolidated notification for new and confirmed orders.
+ * - Tapping OR swiping/deleting marks all included order/payment keys as permanently handled
+ *   so seen, approved, or deleted notifications never reappear on sync, reconnect, or restart.
  */
 object PersistentOrderAlertManager {
 
@@ -33,10 +32,21 @@ object PersistentOrderAlertManager {
         paymentIntentId: String = "",
         externalRefId: String = "",
         adminDeepLink: String = "",
-        targetTab: String = "orders"
+        targetTab: String = "orders",
+        relatedHandledKeys: Collection<String> = emptyList()
     ) {
         val appContext = context.applicationContext
         val prefs = PreferencesManager(appContext)
+        val keysToCheck = buildList {
+            if (refKey.isNotBlank()) add(refKey)
+            if (paymentIntentId.isNotBlank()) add("intent_$paymentIntentId")
+            if (externalRefId.isNotBlank()) add("order_$externalRefId")
+            addAll(relatedHandledKeys)
+        }
+        if (prefs.isAnyNotificationHandled(keysToCheck)) {
+            Log.d(TAG, "Skipping already-handled/dismissed alert [$refKey]")
+            return
+        }
         prefs.recordPendingOrderAlert(
             refKey = refKey,
             title = title,
@@ -53,14 +63,62 @@ object PersistentOrderAlertManager {
     fun repostIfPending(context: Context) {
         val appContext = context.applicationContext
         val prefs = PreferencesManager(appContext)
-        if (!prefs.isLoggedIn() || prefs.pendingOrderAlertRefs.isEmpty()) return
+        if (!prefs.isLoggedIn()) return
+        val unhandledRefs = prefs.pendingOrderAlertRefs.filterNot { prefs.isNotificationHandled(it) }
+        if (unhandledRefs.isEmpty()) {
+            if (prefs.pendingOrderAlertRefs.isNotEmpty()) {
+                prefs.clearPendingOrderAlerts()
+                cancelAlertNotification(appContext)
+            }
+            return
+        }
+        if (unhandledRefs.size != prefs.pendingOrderAlertRefs.size) {
+            val handledToRemove = prefs.pendingOrderAlertRefs.filter { prefs.isNotificationHandled(it) }
+            prefs.removePendingOrderAlertRefs(handledToRemove)
+        }
         showCurrentAlert(appContext)
     }
 
     @Synchronized
     fun acknowledgeAll(context: Context) {
         val appContext = context.applicationContext
-        PreferencesManager(appContext).clearPendingOrderAlerts()
+        val prefs = PreferencesManager(appContext)
+        val currentRefs = prefs.pendingOrderAlertRefs
+        if (currentRefs.isNotEmpty()) {
+            prefs.markNotificationsHandled(currentRefs)
+        }
+        val intentId = prefs.pendingOrderAlertIntentId
+        val refId = prefs.pendingOrderAlertRefId
+        if (intentId.isNotBlank()) prefs.markNotificationHandled("intent_$intentId")
+        if (refId.isNotBlank()) prefs.markNotificationHandled("order_$refId")
+        prefs.clearPendingOrderAlerts()
+        cancelAlertNotification(appContext)
+    }
+
+    @Synchronized
+    fun dismissAndMarkHandledAll(context: Context) {
+        acknowledgeAll(context)
+    }
+
+    @Synchronized
+    fun markEntityHandledAndClearIfMatches(
+        context: Context,
+        keys: Collection<String>
+    ) {
+        val appContext = context.applicationContext
+        val prefs = PreferencesManager(appContext)
+        val cleaned = keys.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return
+        prefs.markNotificationsHandled(cleaned)
+        val remaining = prefs.removePendingOrderAlertRefs(cleaned)
+        if (remaining.isEmpty()) {
+            cancelAlertNotification(appContext)
+        } else {
+            showCurrentAlert(appContext)
+        }
+    }
+
+    private fun cancelAlertNotification(appContext: Context) {
         runCatching {
             val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(ORDER_ALERT_NOTIFICATION_ID)
@@ -114,13 +172,13 @@ object PersistentOrderAlertManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val repostIntent = Intent(appContext, OrderAlertReceiver::class.java).apply {
-            action = OrderAlertReceiver.ACTION_REPOST_ORDER_ALERT
+        val dismissIntent = Intent(appContext, OrderAlertReceiver::class.java).apply {
+            action = OrderAlertReceiver.ACTION_DISMISS_ORDER_ALERT
         }
-        val repostPendingIntent = PendingIntent.getBroadcast(
+        val dismissPendingIntent = PendingIntent.getBroadcast(
             appContext,
             ORDER_ALERT_NOTIFICATION_ID + 1,
-            repostIntent,
+            dismissIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -131,11 +189,11 @@ object PersistentOrderAlertManager {
             .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setOngoing(true)
-            .setAutoCancel(false)
+            .setOngoing(false)
+            .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setContentIntent(tapPendingIntent)
-            .setDeleteIntent(repostPendingIntent)
+            .setDeleteIntent(dismissPendingIntent)
             .build()
 
         try {

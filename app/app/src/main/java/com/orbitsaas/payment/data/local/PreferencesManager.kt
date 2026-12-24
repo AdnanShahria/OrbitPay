@@ -181,6 +181,12 @@ class PreferencesManager(context: Context) {
             prefs.edit().putInt(KEY_LAST_NOTIFIED_UPDATE_VERSION_CODE, value).apply()
         }
 
+    var lastNotifiedReadyUpdateVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_NOTIFIED_READY_UPDATE_VERSION_CODE, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_LAST_NOTIFIED_READY_UPDATE_VERSION_CODE, value).apply()
+        }
+
     var pendingInstallVersionCode: Int
         get() = prefs.getInt(KEY_PENDING_INSTALL_VERSION_CODE, 0)
         set(value) {
@@ -280,6 +286,18 @@ class PreferencesManager(context: Context) {
         return updated.size
     }
 
+    fun removePendingOrderAlertRefs(keysToRemove: Collection<String>): Set<String> {
+        val normalized = keysToRemove.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (normalized.isEmpty()) return pendingOrderAlertRefs
+        val remaining = pendingOrderAlertRefs.filterNot { it in normalized }.toCollection(LinkedHashSet())
+        if (remaining.isEmpty()) {
+            clearPendingOrderAlerts()
+        } else {
+            prefs.edit().putString(KEY_PENDING_ORDER_ALERT_REFS, remaining.joinToString("\n")).apply()
+        }
+        return remaining
+    }
+
     fun clearPendingOrderAlerts() {
         prefs.edit()
             .remove(KEY_PENDING_ORDER_ALERT_REFS)
@@ -290,6 +308,64 @@ class PreferencesManager(context: Context) {
             .remove(KEY_PENDING_ORDER_ALERT_ADMIN_LINK)
             .remove(KEY_PENDING_ORDER_ALERT_TAB)
             .apply()
+    }
+
+    private fun readRingSet(key: String): LinkedHashSet<String> {
+        val raw = prefs.getString(key, "") ?: ""
+        if (raw.isBlank()) return LinkedHashSet()
+        return raw.split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toCollection(LinkedHashSet())
+    }
+
+    private fun addToRingSet(key: String, values: Collection<String>, maxSize: Int): Boolean {
+        val cleaned = values.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return false
+        val current = readRingSet(key).toMutableList()
+        var addedAny = false
+        for (v in cleaned) {
+            if (!current.contains(v)) {
+                current.add(v)
+                addedAny = true
+            }
+        }
+        if (addedAny) {
+            val capped = if (current.size > maxSize) current.takeLast(maxSize) else current
+            prefs.edit().putString(key, capped.joinToString("\n")).apply()
+        }
+        return addedAny
+    }
+
+    fun isNotificationHandled(key: String): Boolean {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) return false
+        return readRingSet(KEY_HANDLED_NOTIFICATION_KEYS).contains(trimmed)
+    }
+
+    fun isAnyNotificationHandled(keys: Collection<String>): Boolean {
+        val cleaned = keys.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return false
+        val handled = readRingSet(KEY_HANDLED_NOTIFICATION_KEYS)
+        return cleaned.any { it in handled }
+    }
+
+    fun markNotificationHandled(key: String): Boolean {
+        return addToRingSet(KEY_HANDLED_NOTIFICATION_KEYS, listOf(key), MAX_NOTIFICATION_HISTORY)
+    }
+
+    fun markNotificationsHandled(keys: Collection<String>): Boolean {
+        return addToRingSet(KEY_HANDLED_NOTIFICATION_KEYS, keys, MAX_NOTIFICATION_HISTORY)
+    }
+
+    fun markNotificationEventSeen(eventKey: String): Boolean {
+        return addToRingSet(KEY_SEEN_NOTIFICATION_EVENTS, listOf(eventKey), MAX_NOTIFICATION_HISTORY)
+    }
+
+    fun isNotificationEventSeen(eventKey: String): Boolean {
+        val trimmed = eventKey.trim()
+        if (trimmed.isEmpty()) return false
+        return readRingSet(KEY_SEEN_NOTIFICATION_EVENTS).contains(trimmed)
     }
 
     var isDarkTheme: Boolean
@@ -423,6 +499,9 @@ class PreferencesManager(context: Context) {
             .remove(KEY_LAST_INBOX_SCAN_AT)
             .remove(KEY_LAST_SYNC_AT)
             .remove(KEY_SEEN_ORDER_IDS)
+            .remove(KEY_PENDING_ORDER_ALERT_REFS)
+            .remove(KEY_HANDLED_NOTIFICATION_KEYS)
+            .remove(KEY_SEEN_NOTIFICATION_EVENTS)
             .apply()
         _authTokenFlow.value = ""
         _userEmailFlow.value = ""
@@ -435,7 +514,8 @@ class PreferencesManager(context: Context) {
         private const val PREFS_NAME = "orbit_payment_preferences"
         private const val SECURE_PREFS_NAME = "orbit_payment_secure_preferences"
         private const val DEFAULT_SERVER_URL = "https://payment.orbitsaas.cloud"
-        private const val MAX_SEEN_ORDER_IDS = 200
+        private const val MAX_SEEN_ORDER_IDS = 500
+        private const val MAX_NOTIFICATION_HISTORY = 500
 
         private fun migrateSecretKey(
             legacy: SharedPreferences,
@@ -483,6 +563,9 @@ class PreferencesManager(context: Context) {
         private const val KEY_LAST_HEARTBEAT_AT = "last_heartbeat_at"
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
         private const val KEY_LAST_NOTIFIED_UPDATE_VERSION_CODE = "last_notified_update_version_code"
+        private const val KEY_LAST_NOTIFIED_READY_UPDATE_VERSION_CODE = "last_notified_ready_update_version_code"
+        private const val KEY_HANDLED_NOTIFICATION_KEYS = "handled_notification_keys"
+        private const val KEY_SEEN_NOTIFICATION_EVENTS = "seen_notification_events"
         private const val KEY_PENDING_INSTALL_VERSION_CODE = "pending_install_version_code"
         private const val KEY_PENDING_INSTALL_REQUESTED_AT = "pending_install_requested_at"
         private const val KEY_PENDING_INSTALL_RELEASE_JSON = "pending_install_release_json"

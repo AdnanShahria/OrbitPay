@@ -57,6 +57,11 @@ class PaymentActionReceiver : BroadcastReceiver() {
                             actionId = actionId
                         )
                         res.onSuccess { data ->
+                            val handledKeys = buildList {
+                                add("intent_$intentId")
+                                if (externalRefId.isNotBlank()) add("order_$externalRefId")
+                            }
+                            PersistentOrderAlertManager.markEntityHandledAndClearIfMatches(appContext, handledKeys)
                             val suffix = if (data.webhookDispatched) {
                                 LocaleHelper.string(appContext, R.string.feedback_webhook_dispatched_suffix)
                             } else {
@@ -88,6 +93,11 @@ class PaymentActionReceiver : BroadcastReceiver() {
                             decision = decision
                         )
                         res.onSuccess {
+                            val handledKeys = buildList {
+                                add("intent_$intentId")
+                                if (externalRefId.isNotBlank()) add("order_$externalRefId")
+                            }
+                            PersistentOrderAlertManager.markEntityHandledAndClearIfMatches(appContext, handledKeys)
                             val label = if (decision == "APPROVE") {
                                 LocaleHelper.string(appContext, R.string.notif_action_approve)
                             } else {

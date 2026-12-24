@@ -669,6 +669,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val ref = data.paymentIntent?.externalRefId ?: intentId
                 _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_payment_resolved, ref, verb)
+                PersistentOrderAlertManager.markEntityHandledAndClearIfMatches(
+                    appCtx,
+                    buildList {
+                        add("intent_$intentId")
+                        if (ref.isNotBlank()) add("order_$ref")
+                    }
+                )
                 refreshPaymentIntents()
                 refreshOrders()
                 refreshStatsFromServer(force = true)
@@ -824,6 +831,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     actionLabel,
                     syncSuffix
                 )
+                PersistentOrderAlertManager.markEntityHandledAndClearIfMatches(
+                    appCtx,
+                    listOf("order_$externalOrderId")
+                )
                 refreshOrders()
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
@@ -857,33 +868,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     val pending = database.smsDao().getPendingUploads()
                     if (pending.isNotEmpty() && preferences.isConfigured()) {
-                        val items = pending.map {
-                            IngestSmsItem(
-                                provider = it.provider,
-                                trxId = it.trxId,
-                                amount = it.amount,
-                                senderNumber = it.senderNumber,
-                                rawSms = it.rawSms,
-                                receivedAt = it.receivedAt,
-                                smsSender = it.smsSender.ifBlank { null },
-                                source = it.source,
-                                simSlotIndex = it.simSlotIndex,
-                                receiverNumber = it.receiverNumber
-                            )
-                        }
-
-                        val result = apiClient.ingestBatch(items)
-                        if (result.isSuccess) {
-                            val res = result.getOrThrow()
-                            database.smsDao().markUploaded(pending.map { it.id })
-                            _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_synced_sms, items.size, res.autoVerifiedCount)
-                        } else {
-                            val err = result.exceptionOrNull()
-                            if (err is UnauthorizedException) {
-                                withContext(Dispatchers.Main) { handleUnauthorized(err.message) }
-                                return@withContext
+                        var uploadedCount = 0
+                        var autoVerifiedTotal = 0
+                        var lastErrorMsg: String? = null
+                        for (chunk in pending.chunked(OrbitApiClient.INGEST_BATCH_CHUNK_SIZE)) {
+                            val items = chunk.map {
+                                IngestSmsItem(
+                                    provider = it.provider,
+                                    trxId = it.trxId,
+                                    amount = it.amount,
+                                    senderNumber = it.senderNumber,
+                                    rawSms = it.rawSms,
+                                    receivedAt = it.receivedAt,
+                                    smsSender = it.smsSender.ifBlank { null },
+                                    source = it.source,
+                                    simSlotIndex = it.simSlotIndex,
+                                    receiverNumber = it.receiverNumber
+                                )
                             }
-                            _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_sync_error, err?.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error))
+
+                            val result = apiClient.ingestBatch(items)
+                            if (result.isSuccess) {
+                                val res = result.getOrThrow()
+                                database.smsDao().markUploaded(chunk.map { it.id })
+                                uploadedCount += chunk.size
+                                autoVerifiedTotal += res.autoVerifiedCount
+                            } else {
+                                val err = result.exceptionOrNull()
+                                if (err is UnauthorizedException) {
+                                    withContext(Dispatchers.Main) { handleUnauthorized(err.message) }
+                                    return@withContext
+                                }
+                                lastErrorMsg = err?.message ?: LocaleHelper.string(appCtx, R.string.feedback_unknown_error)
+                                break
+                            }
+                        }
+                        _feedbackMessage.value = if (lastErrorMsg == null) {
+                            LocaleHelper.string(appCtx, R.string.feedback_synced_sms, uploadedCount, autoVerifiedTotal)
+                        } else {
+                            LocaleHelper.string(appCtx, R.string.feedback_sync_error, lastErrorMsg)
                         }
                     } else if (pending.isEmpty()) {
                         _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_up_to_date)

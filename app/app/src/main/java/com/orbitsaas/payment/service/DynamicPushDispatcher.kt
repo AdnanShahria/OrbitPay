@@ -135,20 +135,37 @@ object DynamicPushDispatcher {
             else -> "notification"
         }
 
+        val prefs = PreferencesManager(appContext)
         val entityKey = paymentIntentId.ifBlank { externalRefId }.ifBlank { trxId }.ifBlank { id }
-        val dedupKey = "$effectiveEvent:$entityKey:$paymentStatus"
-        if (entityKey.isNotBlank() && isDuplicateRecentEvent(dedupKey)) {
-            Log.d(TAG, "Skipping duplicate push event [$dedupKey]")
+        val eventKey = "$effectiveEvent:$entityKey:$paymentStatus"
+        if (entityKey.isNotBlank() && isDuplicateRecentEvent(eventKey)) {
+            Log.d(TAG, "Skipping duplicate in-memory push event [$eventKey]")
             return
         }
 
-        if (effectiveEvent == "order.created" || effectiveEvent == "order.action_required") {
-            if (externalRefId.isNotBlank()) {
-                PreferencesManager(appContext).markOrderSeen(externalRefId)
+        // Build canonical keys shared with OrderSyncHelper & PersistentOrderAlertManager
+        val canonicalEntityKeys = buildList {
+            if (externalRefId.isNotBlank()) add("order_$externalRefId")
+            if (paymentIntentId.isNotBlank()) add("intent_$paymentIntentId")
+            if (trxId.isNotBlank()) add("trx_$trxId")
+        }
+        val alignedSyncEventKeys = buildList {
+            if (trxId.isNotBlank() && (effectiveEvent == "payment.verified" || effectiveEvent == "payment.approved" || paymentStatus == "VERIFIED")) {
+                add("trx_verified_$trxId")
+            }
+            if (externalRefId.isNotBlank() && (effectiveEvent == "order.created" || effectiveEvent == "order.action_required")) {
+                add("order_created_$externalRefId")
+            }
+            if (externalRefId.isNotBlank() && effectiveEvent == "order.confirmed") {
+                add("order_confirmed_$externalRefId")
+            }
+            val reviewKey = paymentIntentId.ifBlank { externalRefId }
+            if (reviewKey.isNotBlank() && (effectiveEvent == "payment.escalated_manual" || paymentStatus == "MANUAL_REVIEW_REQUIRED")) {
+                add("intent_review_$reviewKey")
             }
         }
 
-        // Keep local Room SMS ledger synchronized when a verification event arrives
+        // Keep local Room SMS ledger synchronized even if notification was already seen/dismissed
         if (trxId.isNotBlank() && (effectiveEvent == "payment.verified" || effectiveEvent == "payment.approved" || paymentStatus == "VERIFIED")) {
             try {
                 val updatedRows = OrbitDatabase.getDatabase(appContext)
@@ -166,6 +183,32 @@ object DynamicPushDispatcher {
         notifyRefreshNeeded(effectiveEvent)
         if (effectiveEvent.startsWith("payment.") || effectiveEvent == "order.created") {
             PendingPaymentsWidgetProvider.refreshFromPushIfPinned(appContext)
+        }
+
+        // Persistent dedup: never re-post a notification once seen, approved, or deleted
+        val alreadyHandled = prefs.isAnyNotificationHandled(canonicalEntityKeys)
+        val persistentEventKey = alignedSyncEventKeys.firstOrNull() ?: eventKey
+        val firstTimeEvent = if (persistentEventKey.isNotBlank()) {
+            prefs.markNotificationEventSeen(persistentEventKey)
+        } else {
+            true
+        }
+        // Record aligned order-seen keys so OrderSyncHelper polling never duplicates this push
+        if (effectiveEvent == "order.created" || effectiveEvent == "order.action_required") {
+            if (externalRefId.isNotBlank()) prefs.markOrderSeen(externalRefId)
+        }
+        if (effectiveEvent == "order.confirmed" && externalRefId.isNotBlank()) {
+            prefs.markOrderSeen("order_confirmed_$externalRefId")
+        }
+        if (trxId.isNotBlank() && (effectiveEvent == "payment.verified" || effectiveEvent == "payment.approved" || paymentStatus == "VERIFIED")) {
+            prefs.markOrderSeen("trx_verified_$trxId")
+        }
+        if (alreadyHandled || !firstTimeEvent) {
+            Log.d(
+                TAG,
+                "Suppressing repeat notification [$persistentEventKey] (alreadyHandled=$alreadyHandled, firstTime=$firstTimeEvent)"
+            )
+            return
         }
 
         val resolvedTitle = buildDynamicTitle(

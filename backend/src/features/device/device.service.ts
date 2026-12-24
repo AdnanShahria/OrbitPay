@@ -126,6 +126,34 @@ export async function ingestDeviceSmsBatch(
   let autoVerifiedCount = 0;
   let flaggedCount = 0;
 
+  // Batch-prefetch existing sms_ledger and consumed_trx_ids rows in 2 D1 queries
+  // instead of 2*N queries to stay safely within Cloudflare Workers Free 50-subrequest limit.
+  const uniqueTrxIds = Array.from(
+    new Set(messages.map((m) => m.trxId.trim().toUpperCase()).filter(Boolean))
+  );
+  const existingTrxSet = new Set<string>();
+  const consumedByTrxMap = new Map<string, typeof consumedTrxIds.$inferSelect>();
+
+  if (uniqueTrxIds.length > 0) {
+    const [existingRows, consumedBatchRows] = await Promise.all([
+      db
+        .select({ trxId: smsLedger.trxId })
+        .from(smsLedger)
+        .where(and(eq(smsLedger.merchantId, merchant.id), inArray(smsLedger.trxId, uniqueTrxIds))),
+      db
+        .select()
+        .from(consumedTrxIds)
+        .where(
+          and(
+            eq(consumedTrxIds.merchantId, merchant.id),
+            inArray(consumedTrxIds.trxId, uniqueTrxIds)
+          )
+        ),
+    ]);
+    for (const row of existingRows) existingTrxSet.add(row.trxId);
+    for (const row of consumedBatchRows) consumedByTrxMap.set(row.trxId, row);
+  }
+
   for (const msg of messages) {
     const normalizedTrxId = msg.trxId.trim().toUpperCase();
     const normalizedSender = sanitizePhoneNumber(msg.senderNumber, msg.provider);
@@ -137,15 +165,10 @@ export async function ingestDeviceSmsBatch(
       ? sanitizePhoneNumber(msg.receiverNumber, msg.provider)
       : null;
 
-    const existing = await db
-      .select()
-      .from(smsLedger)
-      .where(and(eq(smsLedger.merchantId, merchant.id), eq(smsLedger.trxId, normalizedTrxId)))
-      .limit(1);
-
-    if (existing[0]) {
+    if (existingTrxSet.has(normalizedTrxId)) {
       continue;
     }
+    existingTrxSet.add(normalizedTrxId);
 
     const trustFlag = evaluateSmsTrust({
       provider: msg.provider,
@@ -159,20 +182,14 @@ export async function ingestDeviceSmsBatch(
     const ledgerId = `sms_${generateSecureToken(16)}`;
 
     // Check if TrxID was already manually approved prior to SMS arrival
-    const consumedRows = await db
-      .select()
-      .from(consumedTrxIds)
-      .where(
-        and(eq(consumedTrxIds.merchantId, merchant.id), eq(consumedTrxIds.trxId, normalizedTrxId))
-      )
-      .limit(1);
+    const consumedRow = consumedByTrxMap.get(normalizedTrxId);
 
-    if (consumedRows[0]) {
-      const linkedIntentRows = consumedRows[0].paymentIntentId
+    if (consumedRow) {
+      const linkedIntentRows = consumedRow.paymentIntentId
         ? await db
             .select()
             .from(paymentIntents)
-            .where(eq(paymentIntents.id, consumedRows[0].paymentIntentId))
+            .where(eq(paymentIntents.id, consumedRow.paymentIntentId))
             .limit(1)
         : [];
       const linkedIntent = linkedIntentRows[0];
@@ -187,8 +204,8 @@ export async function ingestDeviceSmsBatch(
         rawSms: msg.rawSms,
         status: 'MANUAL_VERIFIED',
         matchType: 'MANUAL_VERIFIED',
-        externalOrderId: linkedIntent?.externalRefId ?? consumedRows[0].externalRefId ?? null,
-        paymentIntentId: linkedIntent?.id ?? consumedRows[0].paymentIntentId ?? null,
+        externalOrderId: linkedIntent?.externalRefId ?? consumedRow.externalRefId ?? null,
+        paymentIntentId: linkedIntent?.id ?? consumedRow.paymentIntentId ?? null,
         deviceId: deviceId ?? null,
         simSlotIndex: msg.simSlotIndex ?? null,
         receiverNumber: normalizedReceiver,
@@ -214,31 +231,28 @@ export async function ingestDeviceSmsBatch(
       continue;
     }
 
-    await db.insert(smsLedger).values({
-      id: ledgerId,
-      merchantId: merchant.id,
-      provider: msg.provider,
-      trxId: normalizedTrxId,
-      amount: msg.amount,
-      senderNumber: normalizedSender,
-      rawSms: msg.rawSms,
-      status: 'UNCLAIMED',
-      deviceId: deviceId ?? null,
-      simSlotIndex: msg.simSlotIndex ?? null,
-      receiverNumber: normalizedReceiver,
-      smsReceivedAt: receivedAtDate,
-      smsSender,
-      source,
-      trustFlag,
-    });
+    const insertedLedgerRows = await db
+      .insert(smsLedger)
+      .values({
+        id: ledgerId,
+        merchantId: merchant.id,
+        provider: msg.provider,
+        trxId: normalizedTrxId,
+        amount: msg.amount,
+        senderNumber: normalizedSender,
+        rawSms: msg.rawSms,
+        status: 'UNCLAIMED',
+        deviceId: deviceId ?? null,
+        simSlotIndex: msg.simSlotIndex ?? null,
+        receiverNumber: normalizedReceiver,
+        smsReceivedAt: receivedAtDate,
+        smsSender,
+        source,
+        trustFlag,
+      })
+      .returning();
 
     ingestedCount++;
-
-    const insertedLedgerRows = await db
-      .select()
-      .from(smsLedger)
-      .where(eq(smsLedger.id, ledgerId))
-      .limit(1);
     const ledgerRow = insertedLedgerRows[0];
 
     if (trustFlag !== null) {

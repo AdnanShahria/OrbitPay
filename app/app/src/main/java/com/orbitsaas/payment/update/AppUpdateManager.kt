@@ -206,6 +206,8 @@ object AppUpdateManager {
                     withContext(Dispatchers.IO) {
                         purgeCachedApksExcept(appContext, keepVersionCode = null)
                     }
+                    prefs.clearPendingInstall()
+                    cancelUpdateNotification(appContext)
                     _state.value = _state.value.copy(
                         status = if (userInitiated) UpdateStatus.UP_TO_DATE else UpdateStatus.IDLE,
                         release = null,
@@ -762,12 +764,9 @@ object AppUpdateManager {
     }
 
     fun cleanupUpdateCache(context: Context) {
-        runCatching {
-            val updatesDir = File(context.applicationContext.cacheDir, UPDATES_DIR_NAME)
-            if (updatesDir.exists()) {
-                updatesDir.listFiles()?.forEach { it.delete() }
-            }
-        }
+        val appContext = context.applicationContext
+        cancelUpdateNotification(appContext)
+        purgeCachedApksExcept(appContext, keepVersionCode = null)
     }
 
     private suspend fun refreshLatestIfSuperseded(
@@ -847,6 +846,13 @@ object AppUpdateManager {
             return formattedEntries.joinToString("\n")
         }
         return latestNotes.trim()
+    }
+
+    fun cancelUpdateNotification(context: Context) {
+        runCatching {
+            val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(UPDATE_NOTIFICATION_ID)
+        }
     }
 
     private fun purgeCachedApksExcept(context: Context, keepVersionCode: Int?) {
@@ -948,7 +954,12 @@ object AppUpdateManager {
         release: AppReleaseDto,
         forceUpdate: Boolean
     ) {
-        PreferencesManager(context.applicationContext).lastNotifiedUpdateVersionCode = release.versionCode
+        val prefs = PreferencesManager(context.applicationContext)
+        if (prefs.lastNotifiedReadyUpdateVersionCode >= release.versionCode) {
+            return
+        }
+        prefs.lastNotifiedReadyUpdateVersionCode = release.versionCode
+        prefs.lastNotifiedUpdateVersionCode = release.versionCode
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
