@@ -32,7 +32,7 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const SIXTY_DAYS_MS = 60 * ONE_DAY_MS;
-const CRON_BATCH_LIMIT = 10;
+const CRON_BATCH_LIMIT = 5;
 
 export type CronScope = 'minute' | 'hourly' | 'monthly' | 'all';
 

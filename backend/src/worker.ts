@@ -29,7 +29,13 @@ const worker: ExportedHandler<Env> = {
     }
 
     if (env.ASSETS) {
-      const assetRes = await env.ASSETS.fetch(request);
+      let assetRes = await env.ASSETS.fetch(request);
+      if (assetRes.status === 404 && (request.method === 'GET' || request.method === 'HEAD')) {
+        const spaUrl = new URL('/index.html', request.url);
+        assetRes = await env.ASSETS.fetch(
+          new Request(spaUrl.toString(), { method: request.method, headers: request.headers })
+        );
+      }
       const contentType = assetRes.headers.get('content-type') || '';
       if (contentType.includes('text/html')) {
         const headers = new Headers(assetRes.headers);
