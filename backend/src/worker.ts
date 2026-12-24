@@ -30,7 +30,15 @@ const worker: ExportedHandler<Env> = {
 
     if (env.ASSETS) {
       let assetRes = await env.ASSETS.fetch(request);
-      if (assetRes.status === 404 && (request.method === 'GET' || request.method === 'HEAD')) {
+      const isAssetLikePath =
+        pathname.startsWith('/assets/') ||
+        pathname.startsWith('/avatars/') ||
+        /\.[a-z0-9]{1,8}$/i.test(pathname);
+      if (
+        assetRes.status === 404 &&
+        !isAssetLikePath &&
+        (request.method === 'GET' || request.method === 'HEAD')
+      ) {
         const spaUrl = new URL('/index.html', request.url);
         assetRes = await env.ASSETS.fetch(
           new Request(spaUrl.toString(), { method: request.method, headers: request.headers })
