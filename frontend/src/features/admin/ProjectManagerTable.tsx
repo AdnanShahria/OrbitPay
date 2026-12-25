@@ -1,13 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import {
   RiAddLine,
-  RiCheckLine,
   RiDeleteBinLine,
   RiEditLine,
   RiErrorWarningLine,
   RiExternalLinkLine,
   RiEyeLine,
-  RiFileCopyLine,
   RiGlobalLine,
   RiPauseLine,
   RiPlayLine,
@@ -45,6 +43,7 @@ import {
 import { toast } from '@/components/base/toast/toast';
 import { formatBDT, formatDate } from '@/shared/utils/format';
 import { AddProjectModal } from './AddProjectModal';
+import { ProjectCredentialsModal } from './ProjectCredentialsModal';
 import { ProjectInspectDrawer } from './ProjectInspectDrawer';
 import { ProjectUsersModal } from './ProjectUsersModal';
 import {
@@ -85,8 +84,6 @@ export function ProjectManagerTable({
   // Delete confirmation state
   const [deletingProject, setDeletingProject] = useState<AdminProjectSummary | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
-
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const updateMutation = useUpdateProjectMutation();
   const deleteMutation = useDeleteProjectMutation();
@@ -198,13 +195,6 @@ export function ProjectManagerTable({
     } catch {
       toast.error('Failed to seed demo storefronts');
     }
-  };
-
-  const handleCopy = (text: string, keyId: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(keyId);
-    toast.success(`${label} copied to clipboard`);
-    setTimeout(() => setCopiedKey(null), 2000);
   };
 
   return (
@@ -433,7 +423,7 @@ export function ProjectManagerTable({
                         size="xs"
                         onClick={() => setSelectedCreds(p)}
                         leadingIcon={RiShieldKeyholeLine}
-                        title="View HMAC Webhook Secret & Device Key"
+                        title="View Merchant ID, Project IDs, API Keys & Webhook Secrets"
                       >
                         Creds
                       </Button>
@@ -660,99 +650,11 @@ export function ProjectManagerTable({
       </AlertDialog>
 
       {/* Credentials Dialog */}
-      <Modal
-        isOpen={selectedCreds !== null}
-        onOpenChange={(open) => !open && setSelectedCreds(null)}
-        size="md"
-      >
-        {selectedCreds && (
-          <>
-            <ModalHeader
-              title={`Credentials: ${selectedCreds.storeName}`}
-              description="Cryptographic keys and pairing parameters for third-party storefront and companion device."
-              icon={RiShieldKeyholeLine}
-            />
-            <ModalBody className="space-y-4">
-              <div className="flex items-end gap-2">
-                <Input
-                  label="Merchant ID"
-                  isReadOnly
-                  value={selectedCreds.id}
-                  className="flex-1"
-                  inputClassName="font-mono"
-                />
-                <Button
-                  variant="secondary"
-                  size="medium"
-                  onClick={() =>
-                    handleCopy(selectedCreds.id, 'id', 'Merchant ID')
-                  }
-                  leadingIcon={
-                    copiedKey === 'id' ? RiCheckLine : RiFileCopyLine
-                  }
-                >
-                  {copiedKey === 'id' ? 'Copied' : 'Copy'}
-                </Button>
-              </div>
-
-              <div className="flex items-end gap-2">
-                <Input
-                  label="HMAC Webhook Secret"
-                  isReadOnly
-                  value={selectedCreds.webhookSecret}
-                  className="flex-1"
-                  inputClassName="font-mono text-caption-1-regular"
-                />
-                <Button
-                  variant="secondary"
-                  size="medium"
-                  onClick={() =>
-                    handleCopy(
-                      selectedCreds.webhookSecret,
-                      'whsec',
-                      'HMAC webhook secret',
-                    )
-                  }
-                  leadingIcon={
-                    copiedKey === 'whsec' ? RiCheckLine : RiFileCopyLine
-                  }
-                >
-                  {copiedKey === 'whsec' ? 'Copied' : 'Copy'}
-                </Button>
-              </div>
-
-              <Input
-                label="Storefront Callback URL"
-                isReadOnly
-                value={selectedCreds.webhookUrl || 'Not configured'}
-                inputClassName="font-mono text-caption-1-regular"
-              />
-
-              {selectedCreds.slug && (
-                <Input
-                  label="Merchant Slug (Accepts as X-Merchant-Id)"
-                  isReadOnly
-                  value={selectedCreds.slug}
-                  inputClassName="font-mono text-caption-1-regular"
-                />
-              )}
-
-              <p className="text-caption-2-regular text-text-tertiary">
-                To view or manage Sub-Project IDs (<span className="font-mono">prj_...</span>) and project-scoped API keys (<span className="font-mono">sk_proj_...</span>), open <strong>Inspect</strong> on this merchant.
-              </p>
-            </ModalBody>
-            <ModalFooter>
-              <Button
-                variant="primary"
-                size="medium"
-                onClick={() => setSelectedCreds(null)}
-              >
-                Close
-              </Button>
-            </ModalFooter>
-          </>
-        )}
-      </Modal>
+      <ProjectCredentialsModal
+        project={selectedCreds}
+        onClose={() => setSelectedCreds(null)}
+        onOpenInspect={(proj) => setInspectedProject(proj)}
+      />
     </div>
   );
 }

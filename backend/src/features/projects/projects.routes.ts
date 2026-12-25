@@ -5,6 +5,7 @@ import {
   authMerchantOrDeviceMiddleware,
   requireMerchantWideScopeMiddleware,
   requireOwnerRoleMiddleware,
+  resolveEncryptionSecret,
 } from '../../shared/middleware';
 import type { AppContextEnv } from '../../shared/types';
 import { assertSetupUnlockedForJwt } from '../merchants/setup-lock.service';
@@ -109,7 +110,13 @@ router.post('/:id/keys/rotate', authMerchantMiddleware, requireOwnerRoleMiddlewa
 
   const body = await c.req.json().catch(() => ({}));
   const input = rotateProjectKeysSchema.parse(body);
-  const result = await rotateMerchantProjectKeys(db, merchantId, id, input.target);
+  const result = await rotateMerchantProjectKeys(
+    db,
+    merchantId,
+    id,
+    input.target,
+    resolveEncryptionSecret(c.env)
+  );
   return c.json({ success: true, data: result });
 });
 

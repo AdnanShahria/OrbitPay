@@ -315,6 +315,7 @@ const CORE_TABLE_STATEMENTS: readonly string[] = [
     \`webhook_secret\` text NOT NULL,
     \`api_key_hash\` text,
     \`api_key_prefix\` text,
+    \`api_key_encrypted\` text,
     \`publishable_key\` text,
     \`allowed_callback_origins_json\` text DEFAULT '[]' NOT NULL,
     \`telegram_bot_token\` text,
@@ -407,6 +408,10 @@ const ALTER_COLUMN_STATEMENTS: readonly string[] = [
   // 0011_cod_partial_prepayment
   `ALTER TABLE \`merchant_orders\` ADD COLUMN \`prepaid_amount\` real DEFAULT 0 NOT NULL`,
   `ALTER TABLE \`merchant_orders\` ADD COLUMN \`due_amount\` real DEFAULT 0 NOT NULL`,
+
+  // 0012_viewable_encrypted_api_keys
+  `ALTER TABLE \`merchants\` ADD COLUMN \`api_key_encrypted\` text`,
+  `ALTER TABLE \`merchant_projects\` ADD COLUMN \`api_key_encrypted\` text`,
 ];
 
 const POST_ALTER_INDEX_STATEMENTS: readonly string[] = [
@@ -456,13 +461,16 @@ async function probeSchemaParity(db: AppDb, d1?: D1Database): Promise<boolean> {
         d1.prepare('SELECT 1 FROM `merchant_project_wallets` LIMIT 1'),
         d1.prepare('SELECT 1 FROM `platform_settings` LIMIT 1'),
         d1.prepare('SELECT `due_amount` FROM `merchant_orders` LIMIT 1'),
-        d1.prepare('SELECT `slug` FROM `merchants` LIMIT 1'),
+        d1.prepare('SELECT `slug`, `api_key_encrypted` FROM `merchants` LIMIT 1'),
+        d1.prepare('SELECT `api_key_encrypted` FROM `merchant_projects` LIMIT 1'),
       ]);
       return true;
     }
 
     await db.run(sql.raw('SELECT 1 FROM `merchant_project_wallets` LIMIT 1'));
     await db.run(sql.raw('SELECT 1 FROM `platform_settings` LIMIT 1'));
+    await db.run(sql.raw('SELECT `api_key_encrypted` FROM `merchants` LIMIT 1'));
+    await db.run(sql.raw('SELECT `api_key_encrypted` FROM `merchant_projects` LIMIT 1'));
     return true;
   } catch {
     return false;

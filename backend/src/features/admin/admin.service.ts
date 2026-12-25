@@ -25,6 +25,8 @@ import {
   type VerificationMode,
 } from '../../db/schema';
 import {
+  decryptSecret,
+  encryptSecret,
   generateMerchantApiKey,
   generatePublishableKey,
   generateSecureToken,
@@ -246,7 +248,8 @@ export async function createAdminProject(
   db: AppDb,
   input: CreateProjectDTO,
   pepper: string,
-  origin = 'https://payment.orbitsaas.cloud'
+  origin = 'https://payment.orbitsaas.cloud',
+  encryptionSecret?: string
 ) {
   await ensureRuntimeSchema(db);
 
@@ -279,6 +282,9 @@ export async function createAdminProject(
   const rawApiKey = generateMerchantApiKey();
   const apiKeyHash = await hashSha256(rawApiKey);
   const apiKeyPrefix = rawApiKey.slice(0, 12);
+  const apiKeyEncrypted = encryptionSecret
+    ? await encryptSecret(rawApiKey, encryptionSecret)
+    : null;
   const publishableKey = generatePublishableKey();
 
   const now = new Date();
@@ -317,6 +323,7 @@ export async function createAdminProject(
     deviceApiKeyHash: deviceKeyHash,
     apiKeyHash,
     apiKeyPrefix,
+    apiKeyEncrypted,
     publishableKey,
     gracePeriodMinutes,
     accountMode,
@@ -814,7 +821,12 @@ export async function inspectAdminProject(db: AppDb, projectId: string, env?: En
     throw new NotFoundError(`Project '${projectId}' not found`);
   }
 
-  const { deviceApiKeyHash: _deviceHash, apiKeyHash: _apiKeyHash, ...safeProject } = merchant;
+  const {
+    deviceApiKeyHash: _deviceHash,
+    apiKeyHash: _apiKeyHash,
+    apiKeyEncrypted: _apiKeyEncrypted,
+    ...safeProject
+  } = merchant;
   const merchantSlug = await resolveAndPersistMerchantSlug(db, merchant);
 
   const [walletsOverview, links, pendingIntentRows, recentTransactions, recentOrders, recentQueue, subProjects] =
@@ -948,5 +960,76 @@ export async function deleteAdminProject(
     id: projectId,
     storeName: merchant.storeName,
     deleted: true,
+  };
+}
+
+/**
+ * Returns full Admin-only credentials for a merchant storefront and all of its sub-projects.
+ * Decrypts AES-GCM stored API keys when present; legacy SHA-256-only keys return `apiKey: null`
+ * alongside `apiKeyPrefix` so the Admin can rotate/generate a viewable key on demand.
+ */
+export async function getAdminProjectCredentials(
+  db: AppDb,
+  projectId: string,
+  encryptionSecret?: string
+) {
+  await ensureRuntimeSchema(db);
+  const merchantRes = await db
+    .select()
+    .from(merchants)
+    .where(eq(merchants.id, projectId))
+    .limit(1);
+
+  const merchant = merchantRes[0];
+  if (!merchant) {
+    throw new NotFoundError(`Project '${projectId}' not found`);
+  }
+
+  const [slug, subProjectRows] = await Promise.all([
+    resolveAndPersistMerchantSlug(db, merchant),
+    db
+      .select()
+      .from(merchantProjects)
+      .where(eq(merchantProjects.merchantId, merchant.id))
+      .orderBy(desc(merchantProjects.isDefault), asc(merchantProjects.createdAt)),
+  ]);
+
+  const merchantApiKey = await decryptSecret(merchant.apiKeyEncrypted, encryptionSecret);
+
+  const subProjects = await Promise.all(
+    subProjectRows.map(async (sp) => {
+      const apiKey = await decryptSecret(sp.apiKeyEncrypted, encryptionSecret);
+      return {
+        id: sp.id,
+        name: sp.name,
+        slug: sp.slug,
+        isActive: sp.isActive,
+        isDefault: sp.isDefault,
+        accountMode: sp.accountMode,
+        verificationMode: sp.verificationMode,
+        walletSelectionMode: sp.walletSelectionMode,
+        webhookUrl: sp.webhookUrl,
+        webhookSecret: sp.webhookSecret,
+        apiKey,
+        apiKeyPrefix: sp.apiKeyPrefix ?? null,
+        apiKeyViewable: Boolean(apiKey),
+        publishableKey: sp.publishableKey ?? null,
+      };
+    })
+  );
+
+  return {
+    merchantId: merchant.id,
+    storeName: merchant.storeName,
+    slug,
+    accountMode: merchant.accountMode,
+    verificationMode: merchant.verificationMode,
+    webhookUrl: merchant.webhookUrl,
+    webhookSecret: merchant.webhookSecret,
+    apiKey: merchantApiKey,
+    apiKeyPrefix: merchant.apiKeyPrefix ?? null,
+    apiKeyViewable: Boolean(merchantApiKey),
+    publishableKey: merchant.publishableKey ?? null,
+    subProjects,
   };
 }

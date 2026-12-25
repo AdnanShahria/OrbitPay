@@ -5,6 +5,7 @@ import {
   authenticateAdminJwt,
   authMasterAdminMiddleware,
   requireSuperAdminMiddleware,
+  resolveEncryptionSecret,
   resolveMasterAdminKey,
   safeWaitUntil,
 } from '../../shared/middleware';
@@ -65,6 +66,7 @@ import {
 import {
   getAdminOverview,
   getAdminProjects,
+  getAdminProjectCredentials,
   createAdminProject,
   updateAdminProject,
   inspectAdminProject,
@@ -76,6 +78,8 @@ import {
   resetProjectUserPassword,
   revokeAdminSession,
 } from './admin.service';
+import { rotateKeysSchema } from '../merchants/merchants.schema';
+import { rotateKeys } from '../merchants/merchants.service';
 import { processWebhookRetries } from '../webhooks/webhook.dispatcher';
 import {
   getPlatformSettings,
@@ -371,7 +375,8 @@ router.post('/projects', requireAdminAuth, async (c) => {
     db,
     input,
     c.env.ENCRYPTION_PEPPER || '',
-    resolvePublicOrigin(c.req.url, c.env.PRODUCTION_DOMAIN)
+    resolvePublicOrigin(c.req.url, c.env.PRODUCTION_DOMAIN),
+    resolveEncryptionSecret(c.env)
   );
   return c.json({ success: true, data: result }, 201);
 });
@@ -399,6 +404,47 @@ router.get('/projects/:id/inspect', requireAdminAuth, async (c) => {
   const id = c.req.param('id');
   const data = await inspectAdminProject(db, id, c.env);
   return c.json({ success: true, data });
+});
+
+/**
+ * GET /api/v1/admin/projects/:id/credentials
+ * Returns Admin-only merchant credentials (including viewable API key when encrypted copy exists)
+ * and all sub-project IDs, API keys, publishable keys, and webhook secrets.
+ */
+router.get('/projects/:id/credentials', requireAdminAuth, async (c) => {
+  const db = c.get('db');
+  const id = c.req.param('id');
+  const data = await getAdminProjectCredentials(db, id, resolveEncryptionSecret(c.env));
+  return c.json({ success: true, data });
+});
+
+/**
+ * POST /api/v1/admin/projects/:id/rotate-keys
+ * Rotates a merchant's API key, webhook secret, and/or device key from Hub Admin.
+ */
+router.post('/projects/:id/rotate-keys', requireAdminAuth, async (c) => {
+  const db = c.get('db');
+  const merchantId = c.req.param('id');
+  await requireProjectMerchant(db, merchantId);
+  const body = await c.req.json().catch(() => ({}));
+  const input = rotateKeysSchema.parse(body);
+  const result = await rotateKeys(
+    db,
+    merchantId,
+    input.target,
+    c.env.ENCRYPTION_PEPPER || '',
+    resolveEncryptionSecret(c.env)
+  );
+
+  await recordAdminAudit(db, {
+    actor: extractAdminActor(c),
+    action: 'PROJECT_KEYS_ROTATED',
+    targetType: 'merchant',
+    targetId: merchantId,
+    metadata: { target: input.target },
+  });
+
+  return c.json({ success: true, data: result });
 });
 
 /**
@@ -482,7 +528,9 @@ router.post('/seed-demo', requireAdminAuth, async (c) => {
       const created = await createAdminProject(
         db,
         createProjectSchema.parse(p),
-        c.env.ENCRYPTION_PEPPER || ''
+        c.env.ENCRYPTION_PEPPER || '',
+        undefined,
+        resolveEncryptionSecret(c.env)
       );
       seeded.push(created);
     }
@@ -666,7 +714,13 @@ router.post('/projects/:id/sub-projects', requireAdminAuth, async (c) => {
   await requireProjectMerchant(db, merchantId);
   const body = await c.req.json();
   const input = createSubProjectSchema.parse(body);
-  const created = await createMerchantProject(db, merchantId, input, c.env);
+  const created = await createMerchantProject(
+    db,
+    merchantId,
+    input,
+    c.env,
+    resolveEncryptionSecret(c.env)
+  );
 
   await recordAdminAudit(db, {
     actor: extractAdminActor(c),
@@ -729,7 +783,13 @@ router.post('/projects/:id/sub-projects/:subProjectId/rotate-keys', requireAdmin
   await requireProjectMerchant(db, merchantId);
   const body = await c.req.json().catch(() => ({}));
   const input = rotateProjectKeysSchema.parse(body);
-  const result = await rotateMerchantProjectKeys(db, merchantId, subProjectId, input.target);
+  const result = await rotateMerchantProjectKeys(
+    db,
+    merchantId,
+    subProjectId,
+    input.target,
+    resolveEncryptionSecret(c.env)
+  );
 
   await recordAdminAudit(db, {
     actor: extractAdminActor(c),

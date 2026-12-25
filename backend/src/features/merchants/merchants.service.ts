@@ -8,6 +8,7 @@ import {
   type MerchantRecord,
 } from '../../db/schema';
 import {
+  encryptSecret,
   generateDeviceApiKey,
   generateMerchantApiKey,
   generatePublishableKey,
@@ -243,7 +244,8 @@ export async function rotateKeys(
   db: AppDb,
   merchantId: string,
   target: 'WEBHOOK_SECRET' | 'DEVICE_API_KEY' | 'DEVICE_KEY' | 'API_KEY' | 'BOTH',
-  pepper = ''
+  pepper = '',
+  encryptionSecret?: string
 ): Promise<KeyRotationResult> {
   const existing = await db.select().from(merchants).where(eq(merchants.id, merchantId)).limit(1);
   if (!existing[0]) {
@@ -275,6 +277,9 @@ export async function rotateKeys(
     const publishableKey = existing[0].publishableKey || generatePublishableKey();
     updateData.apiKeyHash = apiKeyHash;
     updateData.apiKeyPrefix = apiKeyPrefix;
+    updateData.apiKeyEncrypted = encryptionSecret
+      ? await encryptSecret(rawApiKey, encryptionSecret)
+      : null;
     updateData.publishableKey = publishableKey;
     result.apiKey = rawApiKey;
     result.apiKeyPrefix = apiKeyPrefix;
@@ -293,7 +298,8 @@ export async function registerMerchant(
   db: AppDb,
   input: RegisterMerchantInput,
   pepper = '',
-  env?: Env
+  env?: Env,
+  encryptionSecret?: string
 ): Promise<RegisterMerchantResult> {
   if (input.webhookUrl && input.webhookUrl.trim() !== '') {
     validateSafeWebhookUrl(input.webhookUrl.trim(), env);
@@ -306,6 +312,9 @@ export async function registerMerchant(
   const rawApiKey = generateMerchantApiKey();
   const apiKeyHash = await hashSha256(rawApiKey);
   const apiKeyPrefix = rawApiKey.slice(0, 12);
+  const apiKeyEncrypted = encryptionSecret
+    ? await encryptSecret(rawApiKey, encryptionSecret)
+    : null;
   const publishableKey = generatePublishableKey();
   const slug = await ensureUniqueMerchantSlug(db, input.slug || input.storeName);
   const now = new Date();
@@ -319,6 +328,7 @@ export async function registerMerchant(
     deviceApiKeyHash,
     apiKeyHash,
     apiKeyPrefix,
+    apiKeyEncrypted,
     publishableKey,
     gracePeriodMinutes: input.gracePeriodMinutes || 1440,
     isActive: true,

@@ -5,6 +5,7 @@ import {
   authMerchantMiddleware,
   requireMerchantWideScopeMiddleware,
   requireOwnerRoleMiddleware,
+  resolveEncryptionSecret,
 } from '../../shared/middleware';
 import {
   listMerchantWebhooksQuerySchema,
@@ -44,7 +45,13 @@ router.post('/register', authMasterAdminMiddleware, async (c) => {
   const body = await c.req.json();
   const input = registerMerchantSchema.parse(body);
 
-  const result = await registerMerchant(db, input, c.env.ENCRYPTION_PEPPER || '', c.env);
+  const result = await registerMerchant(
+    db,
+    input,
+    c.env.ENCRYPTION_PEPPER || '',
+    c.env,
+    resolveEncryptionSecret(c.env)
+  );
   return c.json({ success: true, data: result }, 201);
 });
 
@@ -158,7 +165,13 @@ router.post(
   const body = await c.req.json();
   const input = rotateKeysSchema.parse(body);
 
-  const result = await rotateKeys(db, merchantId, input.target, c.env.ENCRYPTION_PEPPER || '');
+  const result = await rotateKeys(
+    db,
+    merchantId,
+    input.target,
+    c.env.ENCRYPTION_PEPPER || '',
+    resolveEncryptionSecret(c.env)
+  );
   return c.json({ success: true, data: result });
 });
 

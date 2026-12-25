@@ -18,6 +18,7 @@ import {
   type WalletSelectionMode,
 } from '../../db/schema';
 import {
+  encryptSecret,
   generateProjectApiKey,
   generatePublishableKey,
   generateSecureToken,
@@ -496,7 +497,8 @@ export async function createMerchantProject(
   db: AppDb,
   merchantId: string,
   input: CreateSubProjectInput,
-  env?: Env
+  env?: Env,
+  encryptionSecret?: string
 ) {
   if (input.allowedCallbackOrigins) {
     for (const origin of input.allowedCallbackOrigins) {
@@ -518,6 +520,9 @@ export async function createMerchantProject(
   const rawApiKey = generateProjectApiKey();
   const apiKeyHash = await hashSha256(rawApiKey);
   const apiKeyPrefix = rawApiKey.slice(0, 12);
+  const apiKeyEncrypted = encryptionSecret
+    ? await encryptSecret(rawApiKey, encryptionSecret)
+    : null;
   const webhookSecret = generateWebhookSecret();
   const publishableKey = generatePublishableKey();
   const now = new Date();
@@ -545,6 +550,7 @@ export async function createMerchantProject(
     webhookSecret,
     apiKeyHash,
     apiKeyPrefix,
+    apiKeyEncrypted,
     publishableKey,
     allowedCallbackOriginsJson: JSON.stringify(input.allowedCallbackOrigins ?? []),
     telegramBotToken: input.telegramBotToken?.trim() || null,
@@ -687,7 +693,8 @@ export async function rotateMerchantProjectKeys(
   db: AppDb,
   merchantId: string,
   projectId: string,
-  target: 'webhook' | 'api' | 'all' = 'all'
+  target: 'webhook' | 'api' | 'all' = 'all',
+  encryptionSecret?: string
 ) {
   const existingRows = await db
     .select()
@@ -722,6 +729,9 @@ export async function rotateMerchantProjectKeys(
     const publishableKey = generatePublishableKey();
     updates.apiKeyHash = apiKeyHash;
     updates.apiKeyPrefix = apiKeyPrefix;
+    updates.apiKeyEncrypted = encryptionSecret
+      ? await encryptSecret(rawApiKey, encryptionSecret)
+      : null;
     updates.publishableKey = publishableKey;
     result.apiKey = rawApiKey;
     result.apiKeyPrefix = apiKeyPrefix;

@@ -1121,6 +1121,7 @@ export function useAdminCreateSubProjectMutation(merchantId: string | null) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'project-inspect', merchantId] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'project-credentials', merchantId] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'projects'] });
     },
   });
@@ -1158,6 +1159,7 @@ export function useAdminUpdateSubProjectMutation(merchantId: string | null) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'project-inspect', merchantId] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'project-credentials', merchantId] });
     },
   });
 }
@@ -1189,6 +1191,7 @@ export function useAdminRotateSubProjectKeysMutation(merchantId: string | null) 
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'project-inspect', merchantId] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'project-credentials', merchantId] });
     },
   });
 }
@@ -1212,6 +1215,95 @@ export function useAdminDeleteSubProjectMutation(merchantId: string | null) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'project-inspect', merchantId] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'project-credentials', merchantId] });
+    },
+  });
+}
+
+export interface AdminSubProjectCredential {
+  id: string;
+  name: string;
+  slug: string;
+  isActive: boolean;
+  isDefault: boolean;
+  accountMode: AdminAccountMode;
+  verificationMode: AdminVerificationMode;
+  walletSelectionMode: ProjectWalletSelectionMode;
+  webhookUrl: string;
+  webhookSecret: string;
+  apiKey: string | null;
+  apiKeyPrefix: string | null;
+  apiKeyViewable: boolean;
+  publishableKey: string | null;
+}
+
+export interface AdminProjectCredentials {
+  merchantId: string;
+  storeName: string;
+  slug: string;
+  accountMode: AdminAccountMode;
+  verificationMode: AdminVerificationMode;
+  webhookUrl: string;
+  webhookSecret: string;
+  apiKey: string | null;
+  apiKeyPrefix: string | null;
+  apiKeyViewable: boolean;
+  publishableKey: string | null;
+  subProjects: AdminSubProjectCredential[];
+}
+
+export interface AdminRotateMerchantKeysResponse {
+  merchantId: string;
+  webhookSecret?: string;
+  deviceKey?: string;
+  apiKey?: string;
+  apiKeyPrefix?: string;
+  publishableKey?: string;
+}
+
+export function useAdminProjectCredentials(projectId: string | null) {
+  return useQuery<AdminProjectCredentials>({
+    queryKey: ['admin', 'project-credentials', projectId],
+    queryFn: async () => {
+      const res = await adminFetch(
+        `/api/v1/admin/projects/${encodeURIComponent(projectId!)}/credentials`,
+      );
+      return unwrapApiResponse<AdminProjectCredentials>(
+        res,
+        'Failed to load storefront credentials',
+      );
+    },
+    enabled: Boolean(hasAdminCredentials() && projectId),
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+export function useAdminRotateProjectKeysMutation(projectId: string | null) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      target: 'API_KEY' | 'WEBHOOK_SECRET' | 'DEVICE_KEY' | 'BOTH',
+    ) => {
+      if (!projectId) throw new Error('Missing project ID');
+      const res = await adminFetch(
+        `/api/v1/admin/projects/${encodeURIComponent(projectId)}/rotate-keys`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target }),
+        },
+      );
+      return unwrapApiResponse<AdminRotateMerchantKeysResponse>(
+        res,
+        'Failed to rotate storefront keys',
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'project-credentials', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'projects'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'project-inspect', projectId] });
     },
   });
 }

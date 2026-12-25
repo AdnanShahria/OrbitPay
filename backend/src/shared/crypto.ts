@@ -152,6 +152,65 @@ export async function hashSha256(input: string): Promise<string> {
   return bufferToHex(digestBuffer);
 }
 
+const ENCRYPTED_SECRET_PREFIX = 'enc:v1:';
+
+async function deriveAesGcmKey(secret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(secret));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+/**
+ * Encrypts a sensitive API key at rest using AES-256-GCM with a random 12-byte IV.
+ * Stored as `enc:v1:<ivHex>:<cipherAndTagHex>`.
+ */
+export async function encryptSecret(plaintext: string, secret: string): Promise<string> {
+  const trimmedSecret = secret.trim();
+  if (!trimmedSecret) {
+    throw new Error('Encryption secret is required');
+  }
+  const key = await deriveAesGcmKey(trimmedSecret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: toExactArrayBuffer(iv) },
+    key,
+    textEncoder.encode(plaintext)
+  );
+  return `${ENCRYPTED_SECRET_PREFIX}${bufferToHex(iv)}:${bufferToHex(encrypted)}`;
+}
+
+/**
+ * Decrypts an `enc:v1:<ivHex>:<cipherHex>` secret using AES-256-GCM.
+ * Returns `null` if the payload is empty, malformed, or encrypted with a different key.
+ */
+export async function decryptSecret(
+  ciphertext: string | null | undefined,
+  secret: string | undefined
+): Promise<string | null> {
+  if (!ciphertext || !secret?.trim() || !ciphertext.startsWith(ENCRYPTED_SECRET_PREFIX)) {
+    return null;
+  }
+  try {
+    const rest = ciphertext.slice(ENCRYPTED_SECRET_PREFIX.length);
+    const sepIndex = rest.indexOf(':');
+    if (sepIndex <= 0) return null;
+    const ivHex = rest.slice(0, sepIndex);
+    const dataHex = rest.slice(sepIndex + 1);
+    if (!ivHex || !dataHex) return null;
+    const key = await deriveAesGcmKey(secret.trim());
+    const iv = hexToUint8Array(ivHex);
+    const data = hexToUint8Array(dataHex);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: toExactArrayBuffer(iv) },
+      key,
+      toExactArrayBuffer(data)
+    );
+    return textDecoder.decode(decrypted);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Computes salted/peppered SHA-256 hash for Android device API key.
  */

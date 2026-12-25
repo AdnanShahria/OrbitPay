@@ -65,6 +65,24 @@ export function resolveJwtSecret(env: Env): string {
 }
 
 /**
+ * Resolves the symmetric secret used to encrypt/decrypt viewable API keys at rest.
+ * Returns `undefined` in production if no platform secret is configured so callers fail safely.
+ */
+export function resolveEncryptionSecret(env?: Env): string | undefined {
+  if (!env) return undefined;
+  const configured =
+    env.ENCRYPTION_PEPPER?.trim() ||
+    env.JWT_SECRET?.trim() ||
+    env.MASTER_ADMIN_KEY?.trim();
+
+  if (configured) {
+    return configured;
+  }
+
+  return env.ENVIRONMENT !== 'production' ? 'orbit_dev_jwt_secret_2026' : undefined;
+}
+
+/**
  * Resolves the Master Admin Key from environment secrets, falling back to the
  * local development default only in non-production environments.
  */
