@@ -150,7 +150,6 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         checkAndStartForegroundService()
         viewModel.refreshAllIfStale(force = false)
-        PersistentOrderAlertManager.repostIfPending(this)
         lifecycleScope.launch {
             val resumedInstall = AppUpdateManager.resumePendingInstallIfPermitted(this@MainActivity)
             if (!resumedInstall) {

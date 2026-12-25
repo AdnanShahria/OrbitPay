@@ -136,11 +136,9 @@ export async function listMerchantDevicesSummary(
     .orderBy(desc(merchantDevices.lastSeenAt), desc(merchantDevices.createdAt));
 
   const nowMs = Date.now();
-  return rows.map((d, index) => {
+  return rows.map((d) => {
     const lastSeenMs = d.lastSeenAt ? d.lastSeenAt.getTime() : 0;
-    const isOnline =
-      (lastSeenMs > 0 && nowMs - lastSeenMs < DEVICE_ONLINE_WINDOW_MS) ||
-      (hasLiveAndroidSocket && index === 0);
+    const isOnline = lastSeenMs > 0 && nowMs - lastSeenMs < DEVICE_ONLINE_WINDOW_MS;
     return {
       id: d.id,
       deviceName: d.deviceName,

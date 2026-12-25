@@ -434,7 +434,7 @@ fun VerifyScreen(
                 isLoadingCandidates = state.isLoadingCandidates,
                 candidatesError = state.candidatesError,
                 onSelectCandidate = { candidate ->
-                    pendingConfirm = PendingMatchConfirmation(
+                    viewModel.confirmManualMatch(
                         sms = selectedSms,
                         externalOrderId = candidate.externalOrderId,
                         customerEmail = candidate.customerEmail
@@ -956,6 +956,7 @@ private fun CandidateMatchSheetContent(
 ) {
     var manualOrderId by remember(sms.id) { mutableStateOf("") }
     var manualCustomerEmail by remember(sms.id) { mutableStateOf("") }
+    var expandedCandidateId by remember(sms.id) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -1061,9 +1062,14 @@ private fun CandidateMatchSheetContent(
             else -> {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     candidates.forEach { candidate ->
+                        val isExpanded = expandedCandidateId == candidate.id
                         CandidateRowCard(
                             candidate = candidate,
-                            onClick = { onSelectCandidate(candidate) }
+                            isExpanded = isExpanded,
+                            onClick = {
+                                expandedCandidateId = if (isExpanded) null else candidate.id
+                            },
+                            onConfirm = { onSelectCandidate(candidate) }
                         )
                     }
                 }
@@ -1133,7 +1139,9 @@ private fun CandidateMatchSheetContent(
 @Composable
 private fun CandidateRowCard(
     candidate: RankedQueueCandidate,
-    onClick: () -> Unit
+    isExpanded: Boolean = false,
+    onClick: () -> Unit,
+    onConfirm: () -> Unit = onClick
 ) {
     val cardShape = RoundedCornerShape(16.dp)
     val displayAmount = candidate.uniqueAmount ?: candidate.baseAmount ?: candidate.expectedAmount
@@ -1254,6 +1262,41 @@ private fun CandidateRowCard(
                     }
                     if (candidate.sameSender) {
                         ReasonTag(stringResource(R.string.verify_reason_sender))
+                    }
+                }
+            }
+
+            if (isExpanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onClick,
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_cancel),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = stringResource(R.string.verify_confirm_button),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }

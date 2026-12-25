@@ -324,9 +324,9 @@ export function OrdersManager() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             title={order.externalOrderId}
-                            className="font-mono text-body-medium text-text-primary truncate max-w-[160px]"
+                            className="font-mono text-body-semibold text-text-primary truncate max-w-[180px]"
                           >
-                            {order.externalOrderId}
+                            #{order.externalOrderId}
                           </span>
                           {order.projectName && (
                             <Chip variant="caption" color="purple">
@@ -340,7 +340,7 @@ export function OrdersManager() {
                         <div className="text-caption-1-medium text-text-primary truncate max-w-[220px]">
                           {order.customerName || 'Guest Customer'}
                         </div>
-                        <div className="text-caption-2-regular text-text-secondary font-mono tabular-nums whitespace-nowrap">
+                        <div className="text-caption-2-regular text-text-tertiary font-mono tabular-nums whitespace-nowrap">
                           {order.customerPhone || order.customerEmail || 'No contact'}
                         </div>
                       </div>

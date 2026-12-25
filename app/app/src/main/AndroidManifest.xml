@@ -147,11 +147,12 @@
             </intent-filter>
         </receiver>
 
-        <!-- Persistent Order Alert Re-Post Receiver (until tapped) -->
+        <!-- Order Alert Dismiss Receiver -->
         <receiver
             android:name=".service.OrderAlertReceiver"
             android:exported="false">
             <intent-filter>
+                <action android:name="com.orbitsaas.payment.action.DISMISS_ORDER_ALERT" />
                 <action android:name="com.orbitsaas.payment.action.REPOST_ORDER_ALERT" />
             </intent-filter>
         </receiver>

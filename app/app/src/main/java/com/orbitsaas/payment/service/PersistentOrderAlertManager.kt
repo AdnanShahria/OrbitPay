@@ -191,7 +191,7 @@ object PersistentOrderAlertManager {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setOngoing(false)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setContentIntent(tapPendingIntent)
             .setDeleteIntent(dismissPendingIntent)
             .build()

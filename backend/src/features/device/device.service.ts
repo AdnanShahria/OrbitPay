@@ -328,10 +328,9 @@ export async function ingestDeviceSmsBatch(
       continue;
     }
 
-    // Look for waiting queue entry (plus GRACE_PERIOD_EXCEEDED if lateSmsAutoApprove is enabled)
-    const eligibleStatuses = merchant.lateSmsAutoApprove
-      ? (['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'] as const)
-      : (['WAITING_FOR_SMS'] as const);
+    // Always allow auto-matching waiting or grace-period-expired queue entries
+    // even if the grace period expired days ago or admin/user is offline.
+    const eligibleStatuses = ['WAITING_FOR_SMS', 'MANUAL_REVIEW_REQUIRED'] as const;
 
     const pendingMatches = await db
       .select()
