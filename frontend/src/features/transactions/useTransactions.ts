@@ -11,6 +11,7 @@ export interface Transaction {
   trxId: string;
   amount: number;
   senderNumber: string;
+  receiverNumber?: string | null;
   rawSms: string;
   status: TransactionStatus;
   matchType?: string | null;
@@ -82,6 +83,7 @@ export function useTransactions(filters?: TransactionFilters) {
           (t) =>
             t.trxId.toLowerCase().includes(s) ||
             t.senderNumber.toLowerCase().includes(s) ||
+            (t.receiverNumber && t.receiverNumber.toLowerCase().includes(s)) ||
             (t.externalOrderId && t.externalOrderId.toLowerCase().includes(s)),
         );
       }

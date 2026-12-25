@@ -1,0 +1,145 @@
+name: Auto Release Android APK (Kotlin Changes -> Same as /app [3])
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "**/*.kt"
+      - "app/src/main/kotlin/**"
+      - "app/src/main/java/**"
+  workflow_dispatch:
+    inputs:
+      run_unit_tests:
+        description: "Run Android unit tests before building signed Release APK"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-apk:
+    name: Build Signed Release APK, Auto-Bump Version & Push OTA
+    runs-on: ubuntu-latest
+    # Never re-run on our own version-bump commit
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify required release signing & OTA secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ORBIT_ADMIN_KEY: ${{ secrets.ORBIT_ADMIN_KEY }}
+        run: |
+          MISSING=""
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$ANDROID_KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
+          [ -z "$ORBIT_ADMIN_KEY" ] && MISSING="$MISSING ORBIT_ADMIN_KEY"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Secret(s):$MISSING"
+            echo "These are required to build a SAME-KEY signed Release APK (so phones update in-place without uninstalling) and publish OTA to R2+D1."
+            exit 1
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore Release Keystore & keystore.properties (same signing key for in-place update)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_FILE: ${{ secrets.ANDROID_KEYSTORE_FILE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          STORE_FILE="${ANDROID_KEYSTORE_FILE:-orbit-release.jks}"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "app/$STORE_FILE"
+          cat > app/keystore.properties <<EOF
+          storeFile=$STORE_FILE
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+
+      - name: Restore google-services.json (if configured for FCM)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/app/google-services.json
+            echo "Restored app/app/google-services.json for FCM push."
+          else
+            echo "GOOGLE_SERVICES_JSON_BASE64 not set; continuing without bundled FCM config."
+          fi
+
+      - name: Grant execute permission for Gradle wrapper
+        run: chmod +x app/gradlew
+
+      - name: Run /app [3] (Auto-Version + Signed R8 Release APK + Push OTA to Cloudflare)
+        env:
+          CI: "true"
+          ORBIT_ADMIN_KEY: ${{ secrets.ORBIT_ADMIN_KEY }}
+          RUN_TESTS: ${{ inputs.run_unit_tests || 'true' }}
+        run: |
+          if [ "$RUN_TESTS" = "false" ]; then
+            node scripts/app-cli.mjs release --non-interactive
+          else
+            node scripts/app-cli.mjs release --non-interactive --with-tests
+          fi
+
+      - name: Upload signed Release APK & manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-payment-release-apk
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            dist/apk/orbit-pay-*.apk
+            dist/apk/latest-build.json
+
+      - name: Commit bumped versionCode & versionName back to app/app/build.gradle.kts
+        run: |
+          if git diff --quiet app/app/build.gradle.kts; then
+            echo "No version change to commit."
+            exit 0
+          fi
+          VER_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/app/build.gradle.kts | grep -oE '[0-9]+')
+          VER_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/app/build.gradle.kts | cut -d'"' -f2)
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add app/app/build.gradle.kts
+          git commit -m "chore(android): bump version to v${VER_NAME} (b${VER_CODE}) [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Write release summary
+        run: |
+          VER_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/app/build.gradle.kts | grep -oE '[0-9]+')
+          VER_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/app/build.gradle.kts | cut -d'"' -f2)
+          echo "## ORBIT Pay Release APK Auto-Published" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Version:** \`v${VER_NAME} (versionCode ${VER_CODE})\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Command:** \`node scripts/app-cli.mjs release --non-interactive\` (identical to \`/app\` option \`3\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Signed:** YES (same release keystore — updates in-place without uninstalling)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **OTA:** Published to R2 + D1 + WebSocket/FCM broadcast" >> "$GITHUB_STEP_SUMMARY"

@@ -56,9 +56,22 @@ export interface Wallet {
   isPlaceholder?: boolean;
 }
 
+export interface WalletNumberHistoryEntry {
+  provider: MfsProvider;
+  walletNumber: string;
+  totalAmount: number;
+  verifiedAmount: number;
+  unclaimedAmount: number;
+  transactionCount: number;
+  verifiedCount: number;
+  lastReceivedAt: string | null;
+  isDeleted: boolean;
+}
+
 export interface WalletsOverview {
   wallets: Wallet[];
   devices: ConnectedDeviceSummary[];
+  numberHistory?: WalletNumberHistoryEntry[];
   summary: {
     totalWallets: number;
     activeWallets: number;

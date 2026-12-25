@@ -745,7 +745,7 @@ ${c.green}${c.bold}Production APK Ready!${c.reset}
   if (!result.ok) {
     console.log(`${c.red}OTA push failed (HTTP ${result.status}):${c.reset}`);
     console.log(JSON.stringify(result.body, null, 2));
-    return manifest;
+    return { ...manifest, otaPushed: false };
   }
 
   const broadcast = result.body?.data?.broadcast;
@@ -756,7 +756,7 @@ ${c.green}${c.bold}Production APK Ready!${c.reset}
         : '')
   );
 
-  return manifest;
+  return { ...manifest, otaPushed: true };
 }
 
 async function resolveAdminCredentials(rl, cfg) {
@@ -1113,11 +1113,28 @@ async function dispatchAction(actionKey, rl, cfg) {
       await handleLocalPreview(rl);
       break;
     case 'apk':
-      await handleApkBuild(rl, cfg, { nonInteractive: rl === null, autoPush: process.argv.includes('--push') });
+      await handleApkBuild(rl, cfg, {
+        nonInteractive: rl === null || process.env.CI === 'true' || process.argv.includes('--non-interactive') || process.argv.includes('--yes'),
+        autoPush: process.argv.includes('--push'),
+        withTests: process.argv.includes('--with-tests'),
+      });
       break;
-    case 'release':
-      await handleApkBuild(rl, cfg, { nonInteractive: rl === null, autoPush: true });
+    case 'release': {
+      const isNonInteractive =
+        rl === null ||
+        process.env.CI === 'true' ||
+        process.argv.includes('--non-interactive') ||
+        process.argv.includes('--yes');
+      const result = await handleApkBuild(rl, cfg, {
+        nonInteractive: isNonInteractive,
+        autoPush: true,
+        withTests: process.argv.includes('--with-tests'),
+      });
+      if (isNonInteractive && (!result || !result.signed || !result.otaPushed)) {
+        process.exitCode = 1;
+      }
       break;
+    }
     case 'ota':
       await handleOtaMenu(rl, cfg);
       break;
@@ -1177,11 +1194,16 @@ async function main() {
   }
 
   if (firstArg && ACTION_LABELS[firstArg]) {
-    const rl = readline.createInterface({ input, output });
+    const forceNonInteractive =
+      process.env.CI === 'true' ||
+      args.includes('--non-interactive') ||
+      args.includes('--yes') ||
+      !process.stdin.isTTY;
+    const rl = forceNonInteractive ? null : readline.createInterface({ input, output });
     try {
       await dispatchAction(firstArg, rl, cfg);
     } finally {
-      rl.close();
+      rl?.close();
     }
     return;
   }

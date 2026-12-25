@@ -6,6 +6,7 @@ import {
   merchantProjects,
   merchantProjectWallets,
   merchantWallets,
+  smsLedger,
   type MerchantRecord,
   type MerchantWalletRecord,
   type MfsProvider,
@@ -67,9 +68,22 @@ export interface EnrichedWalletRecord extends MerchantWalletRecord {
   isPlaceholder: boolean;
 }
 
+export interface WalletNumberHistoryEntry {
+  provider: MfsProvider;
+  walletNumber: string;
+  totalAmount: number;
+  verifiedAmount: number;
+  unclaimedAmount: number;
+  transactionCount: number;
+  verifiedCount: number;
+  lastReceivedAt: string | null;
+  isDeleted: boolean;
+}
+
 export interface WalletsOverviewResult {
   wallets: EnrichedWalletRecord[];
   devices: ConnectedDeviceSummary[];
+  numberHistory: WalletNumberHistoryEntry[];
   summary: {
     totalWallets: number;
     activeWallets: number;
@@ -400,7 +414,7 @@ export async function getWalletsOverview(
   merchantId: string,
   env?: Env
 ): Promise<WalletsOverviewResult> {
-  const [walletRows, rawDevices, pushStatus] = await Promise.all([
+  const [walletRows, rawDevices, pushStatus, ledgerAggRows] = await Promise.all([
     db
       .select()
       .from(merchantWallets)
@@ -408,6 +422,16 @@ export async function getWalletsOverview(
       .orderBy(desc(merchantWallets.isActive), desc(merchantWallets.isPrimary), asc(merchantWallets.priorityOrder)),
     listMerchantDevicesSummary(db, merchantId),
     env?.PUSH_HUB ? getMerchantPushHubStatus(env, merchantId) : Promise.resolve(null),
+    db
+      .select({
+        provider: smsLedger.provider,
+        receiverNumber: smsLedger.receiverNumber,
+        status: smsLedger.status,
+        amount: smsLedger.amount,
+        smsReceivedAt: smsLedger.smsReceivedAt,
+      })
+      .from(smsLedger)
+      .where(eq(smsLedger.merchantId, merchantId)),
   ]);
 
   const hasLiveAndroidSocket = pushStatus
@@ -425,10 +449,74 @@ export async function getWalletsOverview(
         : rawDevices;
   const wallets = walletRows.map((w) => enrichWalletRecord(w, devices));
 
+  const currentWalletKeys = new Set(
+    wallets.map((w) => `${w.provider}:${sanitizePhoneNumber(w.walletNumber, w.provider)}`)
+  );
+  const historyMap = new Map<string, {
+    provider: MfsProvider;
+    walletNumber: string;
+    totalAmount: number;
+    verifiedAmount: number;
+    unclaimedAmount: number;
+    transactionCount: number;
+    verifiedCount: number;
+    lastReceivedMs: number;
+    isDeleted: boolean;
+  }>();
+
+  for (const row of ledgerAggRows) {
+    const numRaw = String(row.receiverNumber || '').trim();
+    if (!numRaw) continue;
+    const normNum = sanitizePhoneNumber(numRaw, row.provider);
+    if (!normNum) continue;
+    const key = `${row.provider}:${normNum}`;
+    const amt = Number(row.amount || 0);
+    const tsMs = row.smsReceivedAt instanceof Date ? row.smsReceivedAt.getTime() : 0;
+    const isVerified = row.status === 'VERIFIED' || row.status === 'MANUAL_VERIFIED';
+
+    let entry = historyMap.get(key);
+    if (!entry) {
+      entry = {
+        provider: row.provider,
+        walletNumber: normNum,
+        totalAmount: 0,
+        verifiedAmount: 0,
+        unclaimedAmount: 0,
+        transactionCount: 0,
+        verifiedCount: 0,
+        lastReceivedMs: 0,
+        isDeleted: !currentWalletKeys.has(key),
+      };
+      historyMap.set(key, entry);
+    }
+    entry.totalAmount += amt;
+    entry.transactionCount += 1;
+    if (isVerified) {
+      entry.verifiedAmount += amt;
+      entry.verifiedCount += 1;
+    } else if (row.status === 'UNCLAIMED') {
+      entry.unclaimedAmount += amt;
+    }
+    if (tsMs > entry.lastReceivedMs) {
+      entry.lastReceivedMs = tsMs;
+    }
+  }
+
+  const numberHistory: WalletNumberHistoryEntry[] = Array.from(historyMap.values())
+    .sort((a, b) => Number(b.isDeleted) - Number(a.isDeleted) || b.totalAmount - a.totalAmount)
+    .map(({ lastReceivedMs, ...rest }) => ({
+      ...rest,
+      totalAmount: Math.round(rest.totalAmount * 100) / 100,
+      verifiedAmount: Math.round(rest.verifiedAmount * 100) / 100,
+      unclaimedAmount: Math.round(rest.unclaimedAmount * 100) / 100,
+      lastReceivedAt: lastReceivedMs > 0 ? new Date(lastReceivedMs).toISOString() : null,
+    }));
+
   const activeWallets = wallets.filter((w) => w.isActive && !w.isPlaceholder);
   return {
     wallets,
     devices,
+    numberHistory,
     summary: {
       totalWallets: wallets.length,
       activeWallets: activeWallets.length,

@@ -102,7 +102,7 @@ export function TransactionTable({ readOnlyLocked = false }: TransactionTablePro
         <div className="flex flex-col justify-between gap-3 border-b border-separator-border p-4 sm:p-5 lg:flex-row lg:items-center">
           <SearchField
             aria-label="Search transactions"
-            placeholder="Search TrxID, sender, or order..."
+            placeholder="Search TrxID, sender, receiver #, or order..."
             value={searchQuery}
             onChange={setSearchQuery}
             shape="pill"
@@ -167,6 +167,7 @@ export function TransactionTable({ readOnlyLocked = false }: TransactionTablePro
               <TableColumn isRowHeader>Provider and TrxID</TableColumn>
               <TableColumn>Amount</TableColumn>
               <TableColumn>Sender number</TableColumn>
+              <TableColumn>Received on #</TableColumn>
               <TableColumn>Status</TableColumn>
               <TableColumn>Order reference</TableColumn>
               <TableColumn>Timestamp</TableColumn>
@@ -235,6 +236,22 @@ export function TransactionTable({ readOnlyLocked = false }: TransactionTablePro
                       <span className="font-mono text-body-regular text-text-secondary tabular-nums tnum whitespace-nowrap">
                         {tx.senderNumber}
                       </span>
+                    </TableCell>
+
+                    {/* Received on # (preserved even after wallet removal) */}
+                    <TableCell>
+                      {tx.receiverNumber ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-md border border-separator-border bg-background-secondary-default px-2 py-0.5 font-mono text-caption-1-medium text-text-primary tabular-nums tnum whitespace-nowrap"
+                          title={`Money received on ${tx.receiverNumber}`}
+                        >
+                          {tx.receiverNumber}
+                        </span>
+                      ) : (
+                        <span className="text-caption-1-regular text-text-tertiary whitespace-nowrap">
+                          —
+                        </span>
+                      )}
                     </TableCell>
 
                     {/* Status Badge */}

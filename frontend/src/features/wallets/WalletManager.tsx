@@ -18,7 +18,7 @@ import { Switch } from '@/components/base/switch/switch';
 import { Skeleton } from '@/components/base/skeleton/skeleton';
 import { Notification } from '@/components/base/notification/notification';
 import { toast } from '@/components/base/toast/toast';
-import { MFS_METADATA } from '@/shared/utils/format';
+import { MFS_METADATA, formatBDT, formatDate } from '@/shared/utils/format';
 import { cx } from '@/utils/cx';
 import {
   RiAddLine,
@@ -111,6 +111,7 @@ export function WalletManager() {
 
   const wallets = overview?.wallets ?? [];
   const devices = overview?.devices ?? [];
+  const numberHistory = overview?.numberHistory ?? [];
   const summary = overview?.summary;
 
   const placeholderWallets = wallets.filter((w) => isPlaceholderWallet(w));
@@ -168,7 +169,7 @@ export function WalletManager() {
       onSuccess: () => {
         setConfirmDeleteId(null);
         toast.success('SIM removed', {
-          description: `${metaName} (${wallet.walletNumber}) was removed from the pool.`,
+          description: `${metaName} (${wallet.walletNumber}) was removed from the active pool. Its transaction history remains preserved below.`,
         });
       },
       onError: (err: unknown) => {
@@ -569,6 +570,91 @@ export function WalletManager() {
           })
         )}
       </div>
+
+      {/* Permanent Receiving Number History (includes deleted SIMs) */}
+      {numberHistory.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle>Number Transaction History</CardTitle>
+            <CardDescription>
+              Cumulative totals recorded per receiving wallet number from the SMS ledger — preserved permanently even after a SIM number is removed.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-2">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-separator-border text-caption-1-medium text-text-secondary">
+                    <th className="py-2.5 pr-4">Number</th>
+                    <th className="py-2.5 px-3">Provider</th>
+                    <th className="py-2.5 px-3">Pool Status</th>
+                    <th className="py-2.5 px-3 text-right">Total Received</th>
+                    <th className="py-2.5 px-3 text-right">Verified</th>
+                    <th className="py-2.5 px-3 text-right">Txns</th>
+                    <th className="py-2.5 pl-3 text-right">Last Received</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-separator-border">
+                  {numberHistory.map((entry) => {
+                    const meta = MFS_METADATA[entry.provider] || {
+                      name: entry.provider,
+                      color: 'var(--color-text-secondary)',
+                      textClass: 'text-text-primary',
+                      borderClass: 'border-border-button-default',
+                    };
+                    return (
+                      <tr key={`${entry.provider}:${entry.walletNumber}`} className="hover:bg-background-secondary-default/50">
+                        <td className="py-2.5 pr-4 font-mono font-medium text-text-primary tabular-nums whitespace-nowrap">
+                          {entry.walletNumber}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={cx(
+                              'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-caption-1-medium bg-background-secondary-default',
+                              meta.borderClass,
+                              meta.textClass,
+                            )}
+                          >
+                            <span
+                              aria-hidden
+                              className="size-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: meta.color }}
+                            />
+                            <span>{meta.name}</span>
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {entry.isDeleted ? (
+                            <Chip variant="caption" color="rose">
+                              Deleted (History kept)
+                            </Chip>
+                          ) : (
+                            <Chip variant="caption" color="lime">
+                              Active in pool
+                            </Chip>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-text-primary tabular-nums whitespace-nowrap">
+                          {formatBDT(entry.totalAmount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-text-secondary tabular-nums whitespace-nowrap">
+                          {formatBDT(entry.verifiedAmount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-text-secondary tabular-nums whitespace-nowrap">
+                          {entry.verifiedCount}/{entry.transactionCount}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right text-caption-1-regular text-text-secondary tabular-nums whitespace-nowrap">
+                          {entry.lastReceivedAt ? formatDate(entry.lastReceivedAt) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <AddWalletDialog
         isOpen={isAddOpen}

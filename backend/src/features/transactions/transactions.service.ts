@@ -53,6 +53,7 @@ export async function listTransactions(
       or(
         like(smsLedger.trxId, term),
         like(smsLedger.senderNumber, `%${query.search}%`),
+        like(smsLedger.receiverNumber, `%${query.search}%`),
         like(smsLedger.externalOrderId, `%${query.search}%`)
       )!
     );
