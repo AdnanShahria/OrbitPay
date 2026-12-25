@@ -269,7 +269,8 @@ export async function manualMatchTransaction(
     merchant.id,
     row.provider,
     row.amount,
-    row.receiverNumber ?? undefined
+    row.receiverNumber ?? undefined,
+    { merchant, env }
   );
 
   const resolvedCustomer = await resolveCustomerEmailForOrder(db, {
@@ -305,6 +306,7 @@ export async function manualMatchTransaction(
       : {}),
     ...(syncResult.paymentPlan ? { paymentPlan: syncResult.paymentPlan } : {}),
     matchType: 'MANUAL_VERIFIED',
+    resolutionSource,
     senderNumber: row.senderNumber,
     status: 'MANUAL_VERIFIED',
     callbackUrl: intent?.callbackUrl,
