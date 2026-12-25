@@ -12,12 +12,12 @@ run_worker_first = false
 [[d1_databases]]
 binding = "DB"
 database_name = "orbit-pay"
-database_id = "10db8119-0d62-47fb-a03c-ada1301b8e20"
+database_id = "7a78a763-08e8-42ad-b496-e7f2266aada8"
 migrations_dir = "backend/drizzle"
 
 [[r2_buckets]]
 binding = "R2_BUCKET"
-bucket_name = "orbitpay-r2"
+bucket_name = "orbitpay-bucket"
 
 [[durable_objects.bindings]]
 name = "PUSH_HUB"
