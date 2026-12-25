@@ -271,7 +271,7 @@ export async function rotateKeys(
   }
 
   if (target === 'API_KEY') {
-    const rawApiKey = generateMerchantApiKey();
+    const rawApiKey = generateMerchantApiKey(existing[0].slug || existing[0].storeName);
     const apiKeyHash = await hashSha256(rawApiKey);
     const apiKeyPrefix = rawApiKey.slice(0, 12);
     const publishableKey = existing[0].publishableKey || generatePublishableKey();
@@ -309,14 +309,14 @@ export async function registerMerchant(
   const webhookSecret = generateWebhookSecret();
   const rawDeviceKey = generateDeviceApiKey();
   const deviceApiKeyHash = await hashDeviceApiKey(rawDeviceKey, pepper);
-  const rawApiKey = generateMerchantApiKey();
+  const slug = await ensureUniqueMerchantSlug(db, input.slug || input.storeName);
+  const rawApiKey = generateMerchantApiKey(slug);
   const apiKeyHash = await hashSha256(rawApiKey);
   const apiKeyPrefix = rawApiKey.slice(0, 12);
   const apiKeyEncrypted = encryptionSecret
     ? await encryptSecret(rawApiKey, encryptionSecret)
     : null;
   const publishableKey = generatePublishableKey();
-  const slug = await ensureUniqueMerchantSlug(db, input.slug || input.storeName);
   const now = new Date();
 
   await db.insert(merchants).values({

@@ -279,7 +279,8 @@ export async function createAdminProject(
   const rawDeviceKey = `dev_key_${generateSecureToken(24)}`;
   const deviceKeyHash = await hashDeviceApiKey(rawDeviceKey, pepper);
   const webhookSecret = `whsec_${generateSecureToken(24)}`;
-  const rawApiKey = generateMerchantApiKey();
+  const merchantSlug = await ensureUniqueMerchantSlug(db, input.slug || input.storeName);
+  const rawApiKey = generateMerchantApiKey(merchantSlug);
   const apiKeyHash = await hashSha256(rawApiKey);
   const apiKeyPrefix = rawApiKey.slice(0, 12);
   const apiKeyEncrypted = encryptionSecret
@@ -311,8 +312,6 @@ export async function createAdminProject(
       throw new ConflictError(`A user with email '${normalizedEmail}' already exists`);
     }
   }
-
-  const merchantSlug = await ensureUniqueMerchantSlug(db, input.slug || input.storeName);
 
   const merchantInsert = db.insert(merchants).values({
     id: merchantId,

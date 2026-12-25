@@ -242,18 +242,32 @@ export function generateDeviceApiKey(): string {
   return `dev_live_${generateSecureToken(20)}`;
 }
 
-/**
- * Generates a server-to-server merchant API key (e.g., sk_live_...).
- */
-export function generateMerchantApiKey(): string {
-  return `sk_live_${generateSecureToken(24)}`;
+function sanitizeApiKeySlug(slug?: string | null): string {
+  if (!slug) return '';
+  return slug
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 20);
 }
 
 /**
- * Generates a server-to-server project-scoped API key (e.g., sk_proj_...).
+ * Generates a server-to-server merchant API key (e.g., sk_live_<slug>_<hex>).
  */
-export function generateProjectApiKey(): string {
-  return `sk_proj_${generateSecureToken(24)}`;
+export function generateMerchantApiKey(slug?: string | null): string {
+  const cleanSlug = sanitizeApiKeySlug(slug);
+  return cleanSlug
+    ? `sk_live_${cleanSlug}_${generateSecureToken(24)}`
+    : `sk_live_${generateSecureToken(24)}`;
+}
+
+/**
+ * Generates a server-to-server project-scoped API key (e.g., sk_proj_<slug>_<hex>).
+ */
+export function generateProjectApiKey(slug?: string | null): string {
+  const cleanSlug = sanitizeApiKeySlug(slug);
+  return cleanSlug
+    ? `sk_proj_${cleanSlug}_${generateSecureToken(24)}`
+    : `sk_proj_${generateSecureToken(24)}`;
 }
 
 /**

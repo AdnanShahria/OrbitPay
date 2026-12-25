@@ -517,7 +517,7 @@ export async function createMerchantProject(
 
   const slug = await ensureUniqueProjectSlug(db, merchantId, input.slug || input.name);
   const id = `prj_${generateSecureToken(10).toLowerCase()}`;
-  const rawApiKey = generateProjectApiKey();
+  const rawApiKey = generateProjectApiKey(slug);
   const apiKeyHash = await hashSha256(rawApiKey);
   const apiKeyPrefix = rawApiKey.slice(0, 12);
   const apiKeyEncrypted = encryptionSecret
@@ -723,7 +723,7 @@ export async function rotateMerchantProjectKeys(
   }
 
   if (target === 'api' || target === 'all') {
-    const rawApiKey = generateProjectApiKey();
+    const rawApiKey = generateProjectApiKey(existingRows[0].slug || existingRows[0].name);
     const apiKeyHash = await hashSha256(rawApiKey);
     const apiKeyPrefix = rawApiKey.slice(0, 12);
     const publishableKey = generatePublishableKey();

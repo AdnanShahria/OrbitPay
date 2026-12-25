@@ -147,6 +147,21 @@ export function ProjectCredentialsModal({
   const merchantApiKeyPrefix = data?.apiKeyPrefix ?? null;
   const merchantPublishableKey = freshMerchantKeys.publishableKey ?? data?.publishableKey ?? null;
   const subProjects = data?.subProjects ?? [];
+  const baseUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://payment.orbitsaas.cloud';
+
+  const buildEnvBlock = (opts: {
+    projectId?: string;
+    apiKey?: string | null;
+    webhookSecret?: string;
+  }) =>
+    [
+      `ORBIT_PAY_BASE_URL="${baseUrl}"`,
+      `ORBIT_PAY_MERCHANT_ID="${merchantId}"`,
+      `ORBIT_PAY_PROJECT_ID="${opts.projectId ?? ''}"`,
+      `ORBIT_PAY_API_KEY="${opts.apiKey ?? ''}"`,
+      `ORBIT_PAY_WEBHOOK_SECRET="${opts.webhookSecret ?? ''}"`,
+    ].join('\n');
 
   const renderCopyableRow = ({
     id,
@@ -235,9 +250,28 @@ export function ProjectCredentialsModal({
                   <RiStore2Line className="size-4 text-foreground-icon-secondary" aria-hidden />
                   <span>Merchant Credentials</span>
                 </h4>
-                <Chip variant="caption" color={project.isActive ? 'lime' : 'neutral'}>
-                  {project.isActive ? 'Active' : 'Paused'}
-                </Chip>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    leadingIcon={copiedKey === 'mer-env' ? RiCheckLine : RiFileCopyLine}
+                    onClick={() =>
+                      handleCopy(
+                        buildEnvBlock({
+                          apiKey: merchantApiKey,
+                          webhookSecret: merchantWebhookSecret,
+                        }),
+                        'mer-env',
+                        'Merchant .env block',
+                      )
+                    }
+                  >
+                    {copiedKey === 'mer-env' ? 'Copied' : 'Copy .env'}
+                  </Button>
+                  <Chip variant="caption" color={project.isActive ? 'lime' : 'neutral'}>
+                    {project.isActive ? 'Active' : 'Paused'}
+                  </Chip>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3">
@@ -489,9 +523,31 @@ export function ProjectCredentialsModal({
                               {sp.walletSelectionMode === 'SPECIFIC' ? 'Specific SIMs' : 'Common Pool'}
                             </Chip>
                           </div>
-                          <span className="font-mono text-caption-2-regular text-text-tertiary">
-                            slug: {sp.slug}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-caption-2-regular text-text-tertiary">
+                              slug: {sp.slug}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              leadingIcon={
+                                copiedKey === `sp-env-${sp.id}` ? RiCheckLine : RiFileCopyLine
+                              }
+                              onClick={() =>
+                                handleCopy(
+                                  buildEnvBlock({
+                                    projectId: sp.id,
+                                    apiKey: spApiKey ?? merchantApiKey,
+                                    webhookSecret: spWhSecret,
+                                  }),
+                                  `sp-env-${sp.id}`,
+                                  `${sp.name} .env block`,
+                                )
+                              }
+                            >
+                              {copiedKey === `sp-env-${sp.id}` ? 'Copied' : 'Copy .env'}
+                            </Button>
+                          </div>
                         </div>
 
                         {renderCopyableRow({
