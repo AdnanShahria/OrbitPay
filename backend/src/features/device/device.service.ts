@@ -47,6 +47,7 @@ import {
   sendTelegramOfficeAlert,
 } from '../webhooks/webhook.dispatcher';
 import {
+  hasPaymentInvoiceEmailBeenSent,
   notifyPaymentVerifiedInvoiceEmail,
   resolveCustomerEmailForOrder,
 } from '../notifications/payment-email.service';
@@ -227,6 +228,57 @@ export async function ingestDeviceSmsBatch(
           .where(eq(paymentIntents.id, linkedIntent.id));
       }
 
+      if (linkedIntent && linkedIntent.status === 'VERIFIED' && env) {
+        const alreadySent = await hasPaymentInvoiceEmailBeenSent(
+          db,
+          merchant.id,
+          linkedIntent.externalRefId
+        );
+        if (!alreadySent) {
+          const resolvedCustomer = await resolveCustomerEmailForOrder(db, {
+            merchantId: merchant.id,
+            externalRefId: linkedIntent.externalRefId,
+            paymentIntentId: linkedIntent.id,
+            customerJson: linkedIntent.customerJson,
+          });
+          if (resolvedCustomer.email) {
+            const dispatchCtx = await resolveProjectDispatchContext(
+              db,
+              merchant,
+              linkedIntent.projectId,
+              linkedIntent.callbackUrl
+            );
+            const display = parseDisplayMetadata(
+              linkedIntent.displayJson,
+              dispatchCtx.effective.appName,
+              linkedIntent.externalRefId
+            );
+            safeWaitUntil(
+              ctx,
+              notifyPaymentVerifiedInvoiceEmail(db, env, {
+                merchantId: merchant.id,
+                storeName: display.appName || dispatchCtx.effective.appName,
+                externalRefId: linkedIntent.externalRefId,
+                paymentIntentId: linkedIntent.id,
+                customerEmail: resolvedCustomer.email,
+                customerName: resolvedCustomer.name,
+                customerPhone: resolvedCustomer.phone || linkedIntent.senderNumber,
+                baseAmount: linkedIntent.baseAmount,
+                uniqueAmount: linkedIntent.uniqueAmount,
+                paidAmount: linkedIntent.paidAmount ?? msg.amount,
+                offsetCents: Math.round((linkedIntent.uniqueAmount - linkedIntent.baseAmount) * 100),
+                provider: linkedIntent.provider ?? msg.provider,
+                trxId: linkedIntent.trxId ?? normalizedTrxId,
+                senderNumber: linkedIntent.senderNumber ?? normalizedSender,
+                matchType: linkedIntent.matchType ?? 'MANUAL_VERIFIED',
+                resolutionSource: linkedIntent.resolutionSource ?? 'LATE_SMS_RECONCILED',
+                verifiedAt: linkedIntent.verifiedAt ?? new Date(),
+              })
+            );
+          }
+        }
+      }
+
       ingestedCount++;
       continue;
     }
@@ -352,7 +404,8 @@ export async function ingestDeviceSmsBatch(
 
     if (
       pendingQueueRecord.status === 'MANUAL_REVIEW_REQUIRED' &&
-      pendingQueueRecord.escalationReason !== 'GRACE_PERIOD_EXCEEDED'
+      pendingQueueRecord.escalationReason !== 'GRACE_PERIOD_EXCEEDED' &&
+      pendingQueueRecord.escalationReason !== 'DEVICE_OFFLINE_IMMEDIATE'
     ) {
       continue;
     }

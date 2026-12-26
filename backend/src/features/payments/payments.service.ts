@@ -41,6 +41,7 @@ import {
   sendTelegramOfficeAlert,
 } from '../webhooks/webhook.dispatcher';
 import {
+  hasPaymentInvoiceEmailBeenSent,
   notifyPaymentVerifiedInvoiceEmail,
   resolveCustomerEmailForOrder,
 } from '../notifications/payment-email.service';
@@ -802,6 +803,54 @@ export async function resolvePaymentIntent(
   if (input.decision === 'APPROVE') {
     if (intent.status === 'VERIFIED') {
       const resolvedProject = await loadProjectById(db, merchant.id, intent.projectId);
+      const alreadySent = await hasPaymentInvoiceEmailBeenSent(
+        db,
+        merchant.id,
+        intent.externalRefId
+      );
+      if (!alreadySent && env) {
+        const resolvedCustomer = await resolveCustomerEmailForOrder(db, {
+          merchantId: merchant.id,
+          externalRefId: intent.externalRefId,
+          paymentIntentId: intent.id,
+          customerJson: intent.customerJson,
+        });
+        if (resolvedCustomer.email) {
+          const dispatchCtx = await resolveProjectDispatchContext(
+            db,
+            merchant,
+            intent.projectId,
+            intent.callbackUrl
+          );
+          const display = parseDisplayMetadata(
+            intent.displayJson,
+            dispatchCtx.effective.appName,
+            intent.externalRefId
+          );
+          safeWaitUntil(
+            authContext?.ctx,
+            notifyPaymentVerifiedInvoiceEmail(db, env, {
+              merchantId: merchant.id,
+              storeName: display.appName || dispatchCtx.effective.appName,
+              externalRefId: intent.externalRefId,
+              paymentIntentId: intent.id,
+              customerEmail: resolvedCustomer.email,
+              customerName: resolvedCustomer.name,
+              customerPhone: resolvedCustomer.phone || intent.senderNumber,
+              baseAmount: intent.baseAmount,
+              uniqueAmount: intent.uniqueAmount,
+              paidAmount: intent.paidAmount ?? intent.uniqueAmount,
+              offsetCents: Math.round((intent.uniqueAmount - intent.baseAmount) * 100),
+              provider: intent.provider,
+              trxId: intent.trxId,
+              senderNumber: intent.senderNumber,
+              matchType: intent.matchType,
+              resolutionSource,
+              verifiedAt: intent.verifiedAt ?? now,
+            })
+          );
+        }
+      }
       return {
         paymentIntent: formatPaymentIntentView(intent, merchant.storeName, resolvedProject?.name ?? null),
         alreadyResolved: true,

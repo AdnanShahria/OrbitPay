@@ -474,6 +474,28 @@ export async function notifyPaymentSubmittedEmail(
 }
 
 /**
+ * Returns true if a verified invoice email was already recorded as sent for this order.
+ */
+export async function hasPaymentInvoiceEmailBeenSent(
+  db: AppDb,
+  merchantId: string,
+  externalRefId: string
+): Promise<boolean> {
+  try {
+    const idempotencyKey = `orbit_invoice_sent:${merchantId}:${externalRefId}`;
+    const existingRows = await db
+      .select({ expiresAt: routerKvStore.expiresAt })
+      .from(routerKvStore)
+      .where(eq(routerKvStore.key, idempotencyKey))
+      .limit(1);
+    const existing = existingRows[0];
+    return Boolean(existing && (!existing.expiresAt || existing.expiresAt.getTime() > Date.now()));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Sends an idempotent OrbitMail HTML invoice once a payment transitions to VERIFIED.
  * Guarded by `routerKvStore` key `orbit_invoice_sent:{merchantId}:{externalRefId}` (90-day TTL).
  * Never throws.
