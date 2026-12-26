@@ -1047,12 +1047,16 @@ export async function resolvePaymentIntent(
     });
 
     if (intent.provider) {
-      await incrementWalletVolume(
-        db,
-        merchant.id,
-        intent.provider,
-        updatedIntent.paidAmount ?? updatedIntent.uniqueAmount
-      );
+      try {
+        await incrementWalletVolume(
+          db,
+          merchant.id,
+          intent.provider,
+          updatedIntent.paidAmount ?? updatedIntent.uniqueAmount
+        );
+      } catch (walletErr) {
+        console.warn('[ResolvePayment] Non-blocking incrementWalletVolume warning:', walletErr);
+      }
     }
 
     const dispatchCtx = await resolveProjectDispatchContext(

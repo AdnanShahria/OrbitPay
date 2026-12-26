@@ -265,14 +265,18 @@ export async function manualMatchTransaction(
     metadataJson: intent?.metadataJson,
   });
 
-  await incrementWalletVolume(
-    db,
-    merchant.id,
-    row.provider,
-    row.amount,
-    row.receiverNumber ?? undefined,
-    { merchant, env }
-  );
+  try {
+    await incrementWalletVolume(
+      db,
+      merchant.id,
+      row.provider,
+      row.amount,
+      row.receiverNumber ?? undefined,
+      { merchant, env }
+    );
+  } catch (walletErr) {
+    console.warn('[ManualMatch] Non-blocking incrementWalletVolume warning:', walletErr);
+  }
 
   const resolvedCustomer = await resolveCustomerEmailForOrder(db, {
     merchantId: merchant.id,
