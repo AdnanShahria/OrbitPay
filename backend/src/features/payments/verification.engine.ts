@@ -183,7 +183,7 @@ export function evaluateSixFactors(params: {
   // F3: Sender number is optional and non-blocking; if TrxID and exact amount match,
   // auto-verify immediately even when sender mobile number is omitted or differs.
 
-  // F4: Exact Amount Policy (No Arbitrary Overpay Auto-Verify)
+  // F4: Minimum Amount Policy (Reject Underpaid, Auto-Verify Overpaid when TrxID matches)
   if (sms.amount < baseAmount - 0.001) {
     return {
       ok: false,
@@ -205,23 +205,14 @@ export function evaluateSixFactors(params: {
         reason: `Base amount fallback disabled: received ৳${sms.amount}, exact unique ৳${uniqueAmount} required`,
       };
     }
-  } else if (sms.amount > uniqueAmount + 0.01 || sms.amount > baseAmount + 0.99) {
-    return {
-      ok: false,
-      escalationReason: 'OVERPAID_AMOUNT_MISMATCH',
-      reason: `Overpaid amount mismatch: received ৳${sms.amount}, expected unique ৳${uniqueAmount}`,
-    };
-  } else if (sms.amount < uniqueAmount - 0.001) {
+  } else if (sms.amount > uniqueAmount + 0.001) {
+    // Allow any overpaid amount (e.g. +৳1, +৳2, +৳10, +৳100) to auto-verify when provider & TrxID match
+    matchType = 'OVERPAID';
+  } else {
     return {
       ok: false,
       escalationReason: 'UNDERPAID_AMOUNT',
       reason: `Partial amount mismatch: received ৳${sms.amount}, expected unique ৳${uniqueAmount}`,
-    };
-  } else {
-    return {
-      ok: false,
-      escalationReason: 'OVERPAID_AMOUNT_MISMATCH',
-      reason: `Amount mismatch: received ৳${sms.amount}, expected unique ৳${uniqueAmount}`,
     };
   }
 
