@@ -3,7 +3,9 @@ import {
   ACCOUNT_MODES,
   ACCOUNT_TYPES,
   ADMIN_ROLES,
+  DEVICE_TYPES,
   MFS_PROVIDERS,
+  MONITOR_ACCESS_MODES,
   USER_ROLES,
   VERIFICATION_MODES,
 } from '../../db/schema';
@@ -36,10 +38,31 @@ export const adminLoginSchema = z
     ),
     password: optionalBlankToUndefined(z.string().min(1, 'Password is required')),
     adminKey: optionalBlankToUndefined(z.string().trim().min(1, 'Admin key is required')),
+    deviceType: z.enum(DEVICE_TYPES).optional().default('WEB'),
+    deviceName: optionalBlankToUndefined(z.string().trim().max(120)),
   })
   .refine((data) => Boolean(data.adminKey) || Boolean(data.email && data.password), {
     message: 'Provide either an adminKey or both email and password',
   });
+
+export const impersonateProjectSchema = z.object({
+  accessMode: z.enum(MONITOR_ACCESS_MODES).optional().default('READ_ONLY'),
+  deviceType: z.enum(DEVICE_TYPES).optional().default('ANDROID'),
+  ttlSeconds: z.number().int().min(300).max(3600).optional().default(900),
+});
+
+export const exitImpersonationSchema = z.object({
+  impersonationSessionId: optionalBlankToUndefined(z.string().trim().min(3).max(128)),
+  merchantId: optionalBlankToUndefined(z.string().trim().min(3).max(128)),
+});
+
+export const adminQueueQuerySchema = z.object({
+  status: z
+    .enum(['ALL', 'MANUAL_REVIEW_REQUIRED', 'WAITING_FOR_SMS'])
+    .optional()
+    .default('ALL'),
+  merchantId: optionalBlankToUndefined(z.string().trim().min(3).max(128)),
+});
 
 export const bootstrapAdminSchema = z.object({
   email: z
@@ -164,6 +187,9 @@ export type UpdateProjectDTO = z.infer<typeof updateProjectSchema>;
 export type CreateProjectUserDTO = z.infer<typeof createProjectUserSchema>;
 export type ResetUserPasswordDTO = z.infer<typeof resetUserPasswordSchema>;
 export type AdminLoginDTO = z.infer<typeof adminLoginSchema>;
+export type ImpersonateProjectDTO = z.infer<typeof impersonateProjectSchema>;
+export type ExitImpersonationDTO = z.infer<typeof exitImpersonationSchema>;
+export type AdminQueueQueryDTO = z.infer<typeof adminQueueQuerySchema>;
 export type BootstrapAdminDTO = z.infer<typeof bootstrapAdminSchema>;
 export type CreateAdminUserDTO = z.infer<typeof createAdminUserSchema>;
 export type UpdateAdminUserDTO = z.infer<typeof updateAdminUserSchema>;

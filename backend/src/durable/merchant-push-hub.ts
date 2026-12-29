@@ -67,7 +67,12 @@ export class MerchantPushHub implements DurableObject {
 
       const deviceId =
         clientType === 'android' ? url.searchParams.get('deviceId')?.trim() || '' : '';
-      const tags = deviceId ? [clientType, `device:${deviceId}`] : [clientType];
+      const impSessionId = url.searchParams.get('imp')?.trim() || '';
+      const adminSessionId = url.searchParams.get('adminSid')?.trim() || '';
+      const tags = [clientType];
+      if (deviceId) tags.push(`device:${deviceId}`);
+      if (impSessionId) tags.push(`imp:${impSessionId}`);
+      if (adminSessionId) tags.push(`admin_sid:${adminSessionId}`);
 
       this.state.acceptWebSocket(server, tags);
       if (clientType === 'android' && deviceId) {
@@ -254,6 +259,55 @@ export class MerchantPushHub implements DurableObject {
         checkoutDelivered,
         activeWebSockets: sockets.length,
       });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/close-session') {
+      let body: {
+        impersonationSessionId?: string;
+        parentAdminSessionId?: string;
+        code?: number;
+        reason?: string;
+      } = {};
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return Response.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
+      }
+
+      const closeCode =
+        typeof body.code === 'number' && body.code >= 4000 && body.code <= 4999
+          ? body.code
+          : 4001;
+      const closeReason = body.reason?.trim() || 'Session revoked';
+
+      const targetTags: string[] = [];
+      if (body.impersonationSessionId?.trim()) {
+        targetTags.push(`imp:${body.impersonationSessionId.trim()}`);
+      }
+      if (body.parentAdminSessionId?.trim()) {
+        targetTags.push(`admin_sid:${body.parentAdminSessionId.trim()}`);
+      }
+
+      if (targetTags.length === 0) {
+        return Response.json({ ok: true, closed: 0 });
+      }
+
+      const closedSet = new Set<WebSocket>();
+      let closed = 0;
+      for (const tag of targetTags) {
+        for (const ws of this.state.getWebSockets(tag)) {
+          if (closedSet.has(ws)) continue;
+          closedSet.add(ws);
+          try {
+            ws.close(closeCode, closeReason);
+            closed++;
+          } catch {
+            // Already closed
+          }
+        }
+      }
+
+      return Response.json({ ok: true, closed });
     }
 
     if (request.method === 'GET' && url.pathname === '/status') {

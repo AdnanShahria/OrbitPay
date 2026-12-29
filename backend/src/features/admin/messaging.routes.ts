@@ -9,12 +9,12 @@ import {
   routeSmsOrPush,
 } from '../../router/sms';
 import { NotFoundError } from '../../shared/errors';
-import { authMasterAdminMiddleware } from '../../shared/middleware';
+import { authMasterAdminMiddleware, requireAdminWriteMiddleware } from '../../shared/middleware';
 import type { AppContextEnv } from '../../shared/types';
 import { sendPushToMerchantDevicesDetailed } from '../webhooks/webhook.dispatcher';
 
 const router = new Hono<AppContextEnv>();
-router.use('*', authMasterAdminMiddleware);
+router.use('*', authMasterAdminMiddleware, requireAdminWriteMiddleware);
 
 const testSmsSchema = z.object({
   to: z.string().trim().min(6, 'Recipient phone number is required').max(25),

@@ -68,7 +68,7 @@ class StickyForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_SERVICE) {
+        if (intent?.action == ACTION_STOP_SERVICE || preferencesManager.isMonitorMode) {
             explicitStop.set(true)
             maintenanceJob?.cancel()
             maintenanceJob = null
@@ -188,7 +188,7 @@ class StickyForegroundService : Service() {
     }
 
     private suspend fun runSilentMaintenanceCycle(forceWsReconnect: Boolean) {
-        if (!preferencesManager.isLoggedIn() || stoppingUnauthorized.get()) return
+        if (preferencesManager.isMonitorMode || !preferencesManager.isLoggedIn() || stoppingUnauthorized.get()) return
         try {
             refreshWakeLock()
             SilentWatchdogScheduler.scheduleNext(applicationContext)
@@ -227,7 +227,7 @@ class StickyForegroundService : Service() {
     }
 
     private suspend fun uploadPendingSms() {
-        if (!preferencesManager.isConfigured()) return
+        if (!preferencesManager.isSmsCaptureAllowed()) return
         val db = OrbitDatabase.getDatabase(applicationContext)
         val pending = db.smsDao().getPendingUploads()
         if (pending.isEmpty()) return
@@ -425,6 +425,11 @@ class StickyForegroundService : Service() {
         const val ACTION_SILENT_REFRESH = "com.orbitsaas.payment.action.SILENT_REFRESH"
 
         fun startService(context: Context) {
+            val prefs = runCatching { PreferencesManager(context.applicationContext) }.getOrNull()
+            if (prefs?.isMonitorMode == true) {
+                stopService(context)
+                return
+            }
             val intent = Intent(context, StickyForegroundService::class.java).apply {
                 action = ACTION_START_SERVICE
             }
@@ -436,6 +441,8 @@ class StickyForegroundService : Service() {
         }
 
         fun silentRefreshService(context: Context) {
+            val prefs = runCatching { PreferencesManager(context.applicationContext) }.getOrNull()
+            if (prefs?.isMonitorMode == true) return
             val intent = Intent(context, StickyForegroundService::class.java).apply {
                 action = ACTION_SILENT_REFRESH
             }
@@ -447,6 +454,8 @@ class StickyForegroundService : Service() {
         }
 
         fun reconnectWebSocket(context: Context) {
+            val prefs = runCatching { PreferencesManager(context.applicationContext) }.getOrNull()
+            if (prefs?.isMonitorMode == true) return
             val intent = Intent(context, StickyForegroundService::class.java).apply {
                 action = ACTION_RECONNECT_WS
             }

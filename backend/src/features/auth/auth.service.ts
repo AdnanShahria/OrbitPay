@@ -8,14 +8,19 @@ import {
   type AccountMode,
 } from '../../db/schema';
 import {
-  verifyPassword,
-  signJwt,
-  generateSecureToken,
   generateDeviceApiKey,
+  generateSecureToken,
   hashDeviceApiKey,
+  signJwt,
+  verifyPassword,
 } from '../../shared/crypto';
 import { UnauthorizedError, NotFoundError } from '../../shared/errors';
-import { resolveJwtSecret, type OrbitJwtClaims } from '../../shared/middleware';
+import {
+  ORBIT_JWT_ISSUER,
+  ORBIT_MERCHANT_AUDIENCE,
+  resolveMerchantJwtSecret,
+  type OrbitJwtClaims,
+} from '../../shared/middleware';
 import { toSafeMerchantSlug } from '../../shared/slug';
 import type { Env } from '../../shared/types';
 import type { LoginInput } from './auth.schema';
@@ -148,6 +153,10 @@ export async function loginUser(
     .where(eq(merchantUsers.id, user.id));
 
   const jwtClaims: OrbitJwtClaims = {
+    typ: 'ORBIT_MERCHANT_JWT',
+    iss: ORBIT_JWT_ISSUER,
+    aud: ORBIT_MERCHANT_AUDIENCE,
+    jti: `jti_${generateSecureToken(12)}`,
     sub: user.id,
     merchantId: merchant.id,
     email: user.email,
@@ -155,10 +164,11 @@ export async function loginUser(
     sid: sessionId,
     deviceType: input.deviceType,
     iat,
+    nbf: iat,
     exp,
   };
 
-  const accessToken = await signJwt(jwtClaims, resolveJwtSecret(env));
+  const accessToken = await signJwt(jwtClaims, resolveMerchantJwtSecret(env));
 
   let deviceApiKey: string | undefined;
   if (input.deviceType === 'ANDROID') {

@@ -2,6 +2,7 @@ import { and, desc, eq, gt, inArray, like, lte, or, sql, type SQL } from 'drizzl
 import type { Context } from 'hono';
 import type { AppDb } from '../../db/client';
 import {
+  adminAuditLogs,
   checkoutSessions,
   consumedTrxIds,
   merchantOrders,
@@ -53,6 +54,7 @@ import type {
   ResolvePaymentInput,
 } from './payments.schema';
 import {
+  buildEscalationSummary,
   computeDeviceOnlineStatus,
   computeVerifiedOrderAmounts,
   extractPartialPaymentSummary,
@@ -187,7 +189,8 @@ function appendCorrectionMetadata(
 export function formatPaymentIntentView(
   intent: PaymentIntentRecord,
   storeName?: string,
-  projectName?: string | null
+  projectName?: string | null,
+  smsAmount?: number | null
 ) {
   let customer: Record<string, unknown> | null = null;
   let metadata: Record<string, unknown> | null = null;
@@ -261,6 +264,7 @@ export function formatPaymentIntentView(
     smsLedgerId: intent.smsLedgerId,
     smsReconciliationState: intent.smsReconciliationState,
     escalationReason: intent.escalationReason,
+    escalationSummary: buildEscalationSummary(intent, smsAmount),
     resolutionSource: intent.resolutionSource,
     resolvedBy,
     rejectionReason: intent.rejectionReason,
@@ -657,12 +661,31 @@ export async function listPaymentIntents(
 
   const projectNameMap = new Map(projects.map((p) => [p.id, p.name]));
 
+  const ledgerIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.smsLedgerId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const ledgerAmountMap = new Map<string, number>();
+  if (ledgerIds.length > 0) {
+    const ledgerRows = await db
+      .select({ id: smsLedger.id, amount: smsLedger.amount })
+      .from(smsLedger)
+      .where(and(eq(smsLedger.merchantId, merchant.id), inArray(smsLedger.id, ledgerIds)));
+    for (const lr of ledgerRows) {
+      ledgerAmountMap.set(lr.id, lr.amount);
+    }
+  }
+
   return {
     items: rows.map((r) =>
       formatPaymentIntentView(
         r,
         merchant.storeName,
-        r.projectId ? projectNameMap.get(r.projectId) ?? null : null
+        r.projectId ? projectNameMap.get(r.projectId) ?? null : null,
+        r.smsLedgerId ? ledgerAmountMap.get(r.smsLedgerId) ?? null : null
       )
     ),
     total: Number(countRes[0]?.count || 0),
@@ -695,7 +718,7 @@ export async function getPaymentIntentById(
     throw new NotFoundError(`Payment intent '${idOrRef}' not found`);
   }
 
-  const [queueRows, sessionRows, project] = await Promise.all([
+  const [queueRows, sessionRows, project, ledgerRows] = await Promise.all([
     db
       .select()
       .from(verificationQueue)
@@ -719,6 +742,13 @@ export async function getPaymentIntentById(
       .orderBy(desc(checkoutSessions.createdAt))
       .limit(1),
     loadProjectById(db, merchant.id, intent.projectId),
+    intent.smsLedgerId
+      ? db
+          .select({ amount: smsLedger.amount })
+          .from(smsLedger)
+          .where(and(eq(smsLedger.id, intent.smsLedgerId), eq(smsLedger.merchantId, merchant.id)))
+          .limit(1)
+      : Promise.resolve([] as Array<{ amount: number }>),
   ]);
 
   const isNonTerminal =
@@ -740,14 +770,25 @@ export async function getPaymentIntentById(
     : null;
 
   return {
-    ...formatPaymentIntentView(intent, merchant.storeName, project?.name ?? null),
+    ...formatPaymentIntentView(
+      intent,
+      merchant.storeName,
+      project?.name ?? null,
+      ledgerRows[0]?.amount ?? null
+    ),
     sessionId: sessionRows[0]?.id ?? null,
     wsToken,
     queueStatus: queueRows[0]?.status ?? null,
   };
 }
 
-function inferResolutionSource(authType?: AuthType): ResolutionSource {
+function inferResolutionSource(
+  authType?: AuthType,
+  impersonationDeviceType?: 'WEB' | 'ANDROID'
+): ResolutionSource {
+  if (authType === 'impersonation') {
+    return impersonationDeviceType === 'ANDROID' ? 'ORBIT_ANDROID' : 'ORBIT_DASHBOARD';
+  }
   if (authType === 'device') return 'ORBIT_ANDROID';
   if (authType === 'jwt') return 'ORBIT_DASHBOARD';
   return 'CLIENT_ADMIN';
@@ -764,7 +805,12 @@ export async function resolvePaymentIntent(
   merchant: MerchantRecord,
   idOrRef: string,
   input: ResolvePaymentInput,
-  authContext?: { authType?: AuthType; userId?: string; ctx?: Context<AppContextEnv> }
+  authContext?: {
+    authType?: AuthType;
+    userId?: string;
+    ctx?: Context<AppContextEnv>;
+    actorMeta?: { sessionId?: string | null; ipAddress?: string | null };
+  }
 ) {
   const rows = await db
     .select()
@@ -792,13 +838,61 @@ export async function resolvePaymentIntent(
   }
 
   const now = new Date();
-  const resolutionSource = input.resolutionSource ?? inferResolutionSource(authContext?.authType);
-  const resolvedByBase: Record<string, unknown> = {
-    ...(input.resolvedBy || {}),
-    ...(authContext?.userId ? { userId: authContext.userId } : {}),
-    source: resolutionSource,
-  };
+  const impersonation = authContext?.ctx?.get('impersonation');
+  const resolutionSource =
+    input.resolutionSource ??
+    inferResolutionSource(authContext?.authType, impersonation?.deviceType);
+  const resolvedByBase: Record<string, unknown> = impersonation
+    ? {
+        id: impersonation.adminUserId,
+        email: impersonation.adminEmail,
+        role: impersonation.adminRole,
+        sessionId: impersonation.parentAdminSessionId,
+        impersonationSessionId: impersonation.sessionId,
+        accessMode: impersonation.accessMode,
+        deviceType: impersonation.deviceType,
+        impersonated: true,
+        source: resolutionSource,
+      }
+    : {
+        ...(input.resolvedBy || {}),
+        ...(authContext?.userId ? { userId: authContext.userId } : {}),
+        ...(authContext?.actorMeta?.sessionId ? { sessionId: authContext.actorMeta.sessionId } : {}),
+        ...(authContext?.actorMeta?.ipAddress ? { ipAddress: authContext.actorMeta.ipAddress } : {}),
+        source: resolutionSource,
+      };
   const resolvedByJson = JSON.stringify(resolvedByBase);
+
+  const recordImpersonationResolveAudit = async (decision: string, extra?: Record<string, unknown>) => {
+    if (!impersonation) return;
+    await db
+      .insert(adminAuditLogs)
+      .values({
+        id: `aud_${generateSecureToken(12)}`,
+        adminUserId: impersonation.adminUserId,
+        adminEmail: impersonation.adminEmail,
+        sessionId: impersonation.parentAdminSessionId,
+        action: 'PAYMENT_MANUAL_RESOLVE',
+        targetType: 'payment_intent',
+        targetId: intent.id,
+        metadataJson: JSON.stringify({
+          merchantId: merchant.id,
+          externalRefId: intent.externalRefId,
+          decision,
+          impersonationSessionId: impersonation.sessionId,
+          accessMode: impersonation.accessMode,
+          deviceType: impersonation.deviceType,
+          reason: input.reason ?? null,
+          ...(extra || {}),
+        }),
+        ipAddress:
+          authContext?.ctx?.req.header('cf-connecting-ip')?.trim() ||
+          authContext?.ctx?.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+          null,
+        createdAt: now,
+      })
+      .catch((err) => console.warn('[ResolvePayment] Impersonation audit log warning:', err));
+  };
 
   if (input.decision === 'APPROVE') {
     if (intent.status === 'VERIFIED') {
@@ -890,6 +984,7 @@ export async function resolvePaymentIntent(
     let smsReconciliationState = intent.smsReconciliationState || 'NONE';
     let smsLedgerId = intent.smsLedgerId;
     let matchedLedgerId: string | null = null;
+    let matchedLedgerAmount: number | null = null;
     let needsConsumedInsert = false;
 
     if (normalizedTrxId) {
@@ -934,6 +1029,7 @@ export async function resolvePaymentIntent(
         }
 
         matchedLedgerId = ledger.id;
+        matchedLedgerAmount = Number.isFinite(ledger.amount) && ledger.amount > 0 ? ledger.amount : null;
         smsLedgerId = ledger.id;
         smsReconciliationState = 'RECONCILED';
       } else {
@@ -976,7 +1072,7 @@ export async function resolvePaymentIntent(
         resolvedByJson: effectiveResolvedByJson,
         rejectionReason: null,
         metadataJson: nextMetadataJson,
-        paidAmount: intent.paidAmount ?? intent.uniqueAmount,
+        paidAmount: matchedLedgerAmount ?? intent.paidAmount ?? intent.uniqueAmount,
         stateVersion: intent.stateVersion + 1,
         verifiedAt: intent.verifiedAt ?? now,
         resolvedAt: now,
@@ -1211,11 +1307,19 @@ export async function resolvePaymentIntent(
       ])
     );
 
+    await recordImpersonationResolveAudit('APPROVE', {
+      trxId: updatedIntent.trxId,
+      paidAmount: updatedIntent.paidAmount,
+      baseAmount: updatedIntent.baseAmount,
+      isCorrection,
+    });
+
     return {
       paymentIntent: formatPaymentIntentView(
         updatedIntent,
         merchant.storeName,
-        dispatchCtx.project?.name ?? null
+        dispatchCtx.project?.name ?? null,
+        matchedLedgerAmount
       ),
       alreadyResolved: false,
     };
@@ -1480,6 +1584,11 @@ export async function resolvePaymentIntent(
       dispatchCtx.project
     )
   );
+
+  await recordImpersonationResolveAudit(isUnverifyFromVerified ? 'UNVERIFY' : 'REJECT', {
+    isUnverifyFromVerified,
+    rejectionReason: rejectReason,
+  });
 
   return {
     paymentIntent: formatPaymentIntentView(

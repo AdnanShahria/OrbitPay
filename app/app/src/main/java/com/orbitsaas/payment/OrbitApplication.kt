@@ -50,7 +50,7 @@ class OrbitApplication : Application() {
             FcmTokenRegistrar.refreshToken(this@OrbitApplication)
         }
 
-        if (preferencesManager.isLoggedIn()) {
+        if (preferencesManager.isLoggedIn() && !preferencesManager.isMonitorMode) {
             // Silent 20m background watchdog & auto-recovery (zero notifications/pop-ups)
             SilentWatchdogScheduler.scheduleNext(this)
             SilentWatchdogScheduler.requestNotificationListenerRebind(this)
@@ -66,6 +66,7 @@ class OrbitApplication : Application() {
                 StickyForegroundService.cancelForegroundNotification(this)
             }
         } else {
+            SilentWatchdogScheduler.cancel(this)
             StickyForegroundService.cancelForegroundNotification(this)
         }
     }

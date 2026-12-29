@@ -164,7 +164,10 @@ fun PaymentIntentCard(
     isActionInProgress: Boolean = false,
     onApproveClick: () -> Unit,
     onRejectClick: () -> Unit,
-    onDynamicActionClick: (DynamicPaymentActionDto) -> Unit
+    onDynamicActionClick: (DynamicPaymentActionDto) -> Unit,
+    isMonitorMode: Boolean = false,
+    monitorAccessMode: String = "READ_ONLY",
+    onSupportResolveClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -505,8 +508,17 @@ fun PaymentIntentCard(
                     }
                 }
 
-            // Escalation Reason, Trust Flag, Device Offline, Receipt Badges
+    val isReadOnlyMonitor = isMonitorMode && !monitorAccessMode.equals("SUPPORT", ignoreCase = true)
+    val isSupportMonitor = isMonitorMode && monitorAccessMode.equals("SUPPORT", ignoreCase = true)
+    val expectedAmountForDelta = intent.baseAmount.takeIf { it > 0.0 }
+        ?: intent.uniqueAmount.takeIf { it > 0.0 }
+    val hasAmountDelta = expectedAmountForDelta != null &&
+        intent.paidAmount != null &&
+        kotlin.math.abs(intent.paidAmount - expectedAmountForDelta) >= 0.01
+
+    // Escalation Reason, Trust Flag, Device Offline, Receipt Badges
             val hasAlertBadges = !intent.escalationReason.isNullOrBlank() ||
+                hasAmountDelta ||
                 !intent.trustFlag.isNullOrBlank() ||
                 intent.deviceOnlineAtSubmit == false ||
                 safeReceiptUrl != null
@@ -516,11 +528,11 @@ fun PaymentIntentCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    intent.escalationReason?.takeIf { it.isNotBlank() }?.let { reason ->
-                        StatusPill(
-                            label = reason.replace("_", " "),
-                            foreground = OrbitSemanticColors.statusAmber,
-                            background = StatusAmberBg
+                    if (!intent.escalationReason.isNullOrBlank() || hasAmountDelta) {
+                        UnderpaidDeltaBadge(
+                            escalationReason = intent.escalationReason,
+                            expectedAmount = expectedAmountForDelta,
+                            receivedAmount = intent.paidAmount
                         )
                     }
                     intent.trustFlag?.takeIf { it.isNotBlank() }?.let { flag ->
@@ -743,7 +755,12 @@ fun PaymentIntentCard(
             }
 
             // Compact Single-Row Action Buttons
-            val hasAnyButton = isActionable || canMarkVerifiedCorrection || canMarkUnverified || intent.actions.isNotEmpty() || safeAdminUrl != null || safeReceiptUrl != null
+            val canShowMutations = !isReadOnlyMonitor
+            val hasMutatingActions = isActionable || canMarkVerifiedCorrection || canMarkUnverified || intent.actions.isNotEmpty()
+            if (isReadOnlyMonitor && (isActionable || canMarkVerifiedCorrection || canMarkUnverified)) {
+                ReadOnlyMonitorNotice()
+            }
+            val hasAnyButton = (canShowMutations && hasMutatingActions) || safeAdminUrl != null || safeReceiptUrl != null
             if (hasAnyButton) {
                 Row(
                     modifier = Modifier
@@ -752,9 +769,9 @@ fun PaymentIntentCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isActionable) {
+                    if (isSupportMonitor && (isActionable || canMarkVerifiedCorrection || canMarkUnverified) && onSupportResolveClick != null) {
                         CompactActionPillButton(
-                            label = stringResource(R.string.intent_approve),
+                            label = stringResource(R.string.monitor_support_resolve_cta),
                             icon = Icons.Default.Check,
                             filled = true,
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -762,77 +779,91 @@ fun PaymentIntentCard(
                             borderColor = MaterialTheme.colorScheme.primary,
                             enabled = !isActionInProgress,
                             isLoading = isActionInProgress,
-                            onClick = onApproveClick
+                            onClick = onSupportResolveClick
                         )
-
-                        CompactActionPillButton(
-                            label = stringResource(R.string.intent_reject),
-                            icon = Icons.Default.Close,
-                            filled = false,
-                            containerColor = Color.Transparent,
-                            contentColor = OrbitSemanticColors.statusRed,
-                            borderColor = StatusRed.copy(alpha = 0.45f),
-                            enabled = !isActionInProgress,
-                            onClick = onRejectClick
-                        )
-                    }
-
-                    if (canMarkVerifiedCorrection) {
-                        CompactActionPillButton(
-                            label = stringResource(R.string.intent_mark_verified_correction),
-                            icon = Icons.Default.Check,
-                            filled = false,
-                            containerColor = Color.Transparent,
-                            contentColor = OrbitSemanticColors.statusGreen,
-                            borderColor = StatusGreen.copy(alpha = 0.45f),
-                            enabled = !isActionInProgress,
-                            onClick = onApproveClick
-                        )
-                    }
-
-                    if (canMarkUnverified) {
-                        CompactActionPillButton(
-                            label = stringResource(R.string.intent_mark_unverified),
-                            icon = Icons.Default.Close,
-                            filled = false,
-                            containerColor = Color.Transparent,
-                            contentColor = OrbitSemanticColors.statusRed,
-                            borderColor = StatusRed.copy(alpha = 0.45f),
-                            enabled = !isActionInProgress,
-                            onClick = onRejectClick
-                        )
-                    }
-
-                    intent.actions.forEach { action ->
-                        val styleLower = action.style.lowercase(Locale.US)
-                        when (styleLower) {
-                            "primary" -> CompactActionPillButton(
-                                label = action.label,
+                    } else if (canShowMutations) {
+                        if (isActionable) {
+                            CompactActionPillButton(
+                                label = stringResource(R.string.intent_approve),
+                                icon = Icons.Default.Check,
                                 filled = true,
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                                 borderColor = MaterialTheme.colorScheme.primary,
                                 enabled = !isActionInProgress,
-                                onClick = { onDynamicActionClick(action) }
+                                isLoading = isActionInProgress,
+                                onClick = onApproveClick
                             )
-                            "danger" -> CompactActionPillButton(
-                                label = action.label,
+
+                            CompactActionPillButton(
+                                label = stringResource(R.string.intent_reject),
+                                icon = Icons.Default.Close,
                                 filled = false,
                                 containerColor = Color.Transparent,
                                 contentColor = OrbitSemanticColors.statusRed,
                                 borderColor = StatusRed.copy(alpha = 0.45f),
                                 enabled = !isActionInProgress,
-                                onClick = { onDynamicActionClick(action) }
+                                onClick = onRejectClick
                             )
-                            else -> CompactActionPillButton(
-                                label = action.label,
+                        }
+
+                        if (canMarkVerifiedCorrection) {
+                            CompactActionPillButton(
+                                label = stringResource(R.string.intent_mark_verified_correction),
+                                icon = Icons.Default.Check,
                                 filled = false,
                                 containerColor = Color.Transparent,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                borderColor = MaterialTheme.colorScheme.outline,
+                                contentColor = OrbitSemanticColors.statusGreen,
+                                borderColor = StatusGreen.copy(alpha = 0.45f),
                                 enabled = !isActionInProgress,
-                                onClick = { onDynamicActionClick(action) }
+                                onClick = onApproveClick
                             )
+                        }
+
+                        if (canMarkUnverified) {
+                            CompactActionPillButton(
+                                label = stringResource(R.string.intent_mark_unverified),
+                                icon = Icons.Default.Close,
+                                filled = false,
+                                containerColor = Color.Transparent,
+                                contentColor = OrbitSemanticColors.statusRed,
+                                borderColor = StatusRed.copy(alpha = 0.45f),
+                                enabled = !isActionInProgress,
+                                onClick = onRejectClick
+                            )
+                        }
+
+                        intent.actions.forEach { action ->
+                            val styleLower = action.style.lowercase(Locale.US)
+                            when (styleLower) {
+                                "primary" -> CompactActionPillButton(
+                                    label = action.label,
+                                    filled = true,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    borderColor = MaterialTheme.colorScheme.primary,
+                                    enabled = !isActionInProgress,
+                                    onClick = { onDynamicActionClick(action) }
+                                )
+                                "danger" -> CompactActionPillButton(
+                                    label = action.label,
+                                    filled = false,
+                                    containerColor = Color.Transparent,
+                                    contentColor = OrbitSemanticColors.statusRed,
+                                    borderColor = StatusRed.copy(alpha = 0.45f),
+                                    enabled = !isActionInProgress,
+                                    onClick = { onDynamicActionClick(action) }
+                                )
+                                else -> CompactActionPillButton(
+                                    label = action.label,
+                                    filled = false,
+                                    containerColor = Color.Transparent,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    borderColor = MaterialTheme.colorScheme.outline,
+                                    enabled = !isActionInProgress,
+                                    onClick = { onDynamicActionClick(action) }
+                                )
+                            }
                         }
                     }
 

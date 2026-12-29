@@ -73,6 +73,8 @@ class OrbitApiClient(
         }
     }
 
+    var onImpersonationExpired: (() -> Unit)? = null
+
     private val baseUrl: String
         get() = preferencesManager.serverUrl.removeSuffix("/")
 
@@ -85,8 +87,26 @@ class OrbitApiClient(
     private val authToken: String
         get() = preferencesManager.authToken
 
+    private fun HttpRequestBuilder.applyAdminAuthHeaders(token: String? = null) {
+        header(HttpHeaders.UserAgent, USER_AGENT)
+        val resolvedToken = (token ?: preferencesManager.adminAccessToken).trim()
+        if (resolvedToken.isNotBlank()) {
+            header(HttpHeaders.Authorization, "Bearer $resolvedToken")
+        }
+    }
+
     private fun HttpRequestBuilder.applyAuthHeaders() {
         header(HttpHeaders.UserAgent, USER_AGENT)
+        if (preferencesManager.isMonitorMode) {
+            if (authToken.isNotBlank()) {
+                header(HttpHeaders.Authorization, "Bearer $authToken")
+            }
+            val targetMerchantId = preferencesManager.impersonatedMerchantId.trim()
+            if (targetMerchantId.isNotBlank()) {
+                header("X-Merchant-Id", targetMerchantId)
+            }
+            return
+        }
         if (authToken.isNotBlank()) {
             header(HttpHeaders.Authorization, "Bearer $authToken")
         }
@@ -116,9 +136,15 @@ class OrbitApiClient(
         return "HTTP ${response.status.value}: ${response.status.description}"
     }
 
-    private suspend fun throwHttpException(response: HttpResponse): Nothing {
+    private suspend fun throwHttpException(
+        response: HttpResponse,
+        isAdminEndpoint: Boolean = false
+    ): Nothing {
         val message = extractErrorMessage(response)
         if (response.status == HttpStatusCode.Unauthorized) {
+            if (!isAdminEndpoint && preferencesManager.isMonitorMode) {
+                onImpersonationExpired?.invoke()
+            }
             throw UnauthorizedException(message)
         }
         throw Exception(message)
@@ -167,7 +193,11 @@ class OrbitApiClient(
     ): Result<Unit> {
         return runCatching {
             val token = (tokenOverride ?: authToken).trim()
-            val devKey = (deviceKeyOverride ?: deviceKey).trim()
+            val devKey = if (preferencesManager.isMonitorMode) {
+                ""
+            } else {
+                (deviceKeyOverride ?: deviceKey).trim()
+            }
             if (token.isBlank()) return@runCatching
             val url = "$baseUrl/api/v1/auth/logout"
             val response: HttpResponse = client.post(url) {
@@ -262,6 +292,9 @@ class OrbitApiClient(
      * so every request stays safely within Cloudflare Workers Free 50-subrequest limit.
      */
     suspend fun ingestBatch(items: List<IngestSmsItem>): Result<IngestResponse> {
+        if (preferencesManager.isMonitorMode) {
+            return Result.failure(IllegalStateException("Blocked in Monitor Mode"))
+        }
         if (items.isEmpty()) {
             return Result.success(IngestResponse(success = true, message = "Empty batch"))
         }
@@ -295,6 +328,9 @@ class OrbitApiClient(
     }
 
     private suspend fun ingestSingleChunk(items: List<IngestSmsItem>): Result<IngestResponse> {
+        if (preferencesManager.isMonitorMode) {
+            return Result.failure(IllegalStateException("Blocked in Monitor Mode"))
+        }
         return runCatching {
             val url = "$baseUrl/api/v1/device/ingest"
             val payload = IngestSmsBatchRequest(
@@ -481,6 +517,9 @@ class OrbitApiClient(
         networkType: String? = null,
         simSlots: List<PreflightSimSlotDto>? = null
     ): Result<HeartbeatResponse> {
+        if (preferencesManager.isMonitorMode) {
+            return Result.failure(IllegalStateException("Blocked in Monitor Mode"))
+        }
         return runCatching {
             val url = "$baseUrl/api/v1/device/heartbeat"
             val payload = HeartbeatRequest(
@@ -522,8 +561,17 @@ class OrbitApiClient(
     ): Result<Boolean> {
         return runCatching {
             val targetUrl = PreferencesManager.normalizeServerUrl(serverUrlOverride ?: baseUrl)
-            val targetMerchantId = (merchantIdOverride ?: merchantId).trim()
-            val targetDeviceKey = (deviceKeyOverride ?: deviceKey).trim()
+            val isMonitor = preferencesManager.isMonitorMode
+            val targetMerchantId = if (isMonitor) {
+                (merchantIdOverride ?: preferencesManager.impersonatedMerchantId).trim()
+            } else {
+                (merchantIdOverride ?: merchantId).trim()
+            }
+            val targetDeviceKey = if (isMonitor) {
+                ""
+            } else {
+                (deviceKeyOverride ?: deviceKey).trim()
+            }
 
             val url = "$targetUrl/api/v1/device/stats"
             val response: HttpResponse = client.get(url) {
@@ -700,6 +748,9 @@ class OrbitApiClient(
      * capture permissions against ORBIT Hub merchant wallets and storefront settings.
      */
     suspend fun runPreflightCheck(request: PreflightCheckRequest): Result<DevicePreflightData> {
+        if (preferencesManager.isMonitorMode) {
+            return Result.failure(IllegalStateException("Blocked in Monitor Mode"))
+        }
         return runCatching {
             val url = "$baseUrl/api/v1/device/preflight/check"
             val response: HttpResponse = client.post(url) {
@@ -925,6 +976,160 @@ class OrbitApiClient(
             }
             if (!response.status.isSuccess()) {
                 throwHttpException(response)
+            }
+        }
+    }
+
+    /**
+     * Authenticates a platform admin/support monitor account on ORBIT Central Hub.
+     */
+    suspend fun adminLogin(
+        serverUrl: String,
+        email: String,
+        password: String,
+        deviceName: String? = null
+    ): Result<AdminLoginData> {
+        return runCatching {
+            val resolvedBaseUrl = PreferencesManager.normalizeServerUrl(serverUrl)
+            val url = "$resolvedBaseUrl/api/v1/admin/auth/login"
+            val payload = AdminLoginRequest(
+                email = email.trim(),
+                password = password,
+                deviceType = "ANDROID",
+                deviceName = deviceName?.trim()?.ifBlank { null }
+            )
+            val response: HttpResponse = client.post(url) {
+                contentType(ContentType.Application.Json)
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                setBody(payload)
+            }
+            if (response.status.isSuccess()) {
+                val envelope = response.body<ApiEnvelope<AdminLoginData>>()
+                if (envelope.success && envelope.data != null) {
+                    envelope.data
+                } else {
+                    throw Exception(envelope.error ?: envelope.message ?: "Admin login failed")
+                }
+            } else {
+                throwHttpException(response, isAdminEndpoint = true)
+            }
+        }
+    }
+
+    /**
+     * Revokes the current admin monitor session on ORBIT Central Hub.
+     */
+    suspend fun adminLogout(): Result<Unit> {
+        return runCatching {
+            if (preferencesManager.adminAccessToken.isBlank()) return@runCatching
+            val url = "$baseUrl/api/v1/admin/auth/logout"
+            val response: HttpResponse = client.post(url) {
+                contentType(ContentType.Application.Json)
+                applyAdminAuthHeaders()
+            }
+            if (!response.status.isSuccess() && response.status != HttpStatusCode.Unauthorized) {
+                throwHttpException(response, isAdminEndpoint = true)
+            }
+        }
+    }
+
+    /**
+     * Lists merchants available to the authenticated admin/support monitor session.
+     */
+    suspend fun fetchMonitorProjects(): Result<List<MonitorMerchantSummaryDto>> {
+        return runCatching {
+            val url = "$baseUrl/api/v1/admin/projects"
+            val response: HttpResponse = client.get(url) {
+                applyAdminAuthHeaders()
+            }
+            if (response.status.isSuccess()) {
+                val envelope = response.body<ApiEnvelope<List<MonitorMerchantSummaryDto>>>()
+                if (envelope.success && envelope.data != null) {
+                    envelope.data
+                } else {
+                    throw Exception(envelope.error ?: envelope.message ?: "Failed to load monitor projects")
+                }
+            } else {
+                throwHttpException(response, isAdminEndpoint = true)
+            }
+        }
+    }
+
+    /**
+     * Starts an impersonation session for the given merchant ID using admin credentials.
+     */
+    suspend fun impersonateMerchant(
+        merchantId: String,
+        accessMode: String = "READ_ONLY"
+    ): Result<ImpersonateData> {
+        return runCatching {
+            val encodedId = merchantId.trim().encodeURLPathPart()
+            val url = "$baseUrl/api/v1/admin/projects/$encodedId/impersonate"
+            val payload = ImpersonateRequest(
+                accessMode = accessMode.trim().uppercase().ifBlank { "READ_ONLY" },
+                deviceType = "ANDROID"
+            )
+            val response: HttpResponse = client.post(url) {
+                contentType(ContentType.Application.Json)
+                applyAdminAuthHeaders()
+                setBody(payload)
+            }
+            if (response.status.isSuccess()) {
+                val envelope = response.body<ApiEnvelope<ImpersonateData>>()
+                if (envelope.success && envelope.data != null) {
+                    envelope.data
+                } else {
+                    throw Exception(envelope.error ?: envelope.message ?: "Failed to impersonate merchant")
+                }
+            } else {
+                throwHttpException(response, isAdminEndpoint = true)
+            }
+        }
+    }
+
+    /**
+     * Ends an active merchant impersonation session without revoking the admin session.
+     */
+    suspend fun exitImpersonation(
+        impersonationSessionId: String? = null,
+        merchantId: String? = null
+    ): Result<Unit> {
+        return runCatching {
+            val url = "$baseUrl/api/v1/admin/auth/exit-impersonation"
+            val payload = ExitImpersonationRequest(
+                impersonationSessionId = impersonationSessionId?.trim()?.ifBlank { null },
+                merchantId = merchantId?.trim()?.ifBlank { null }
+            )
+            val response: HttpResponse = client.post(url) {
+                contentType(ContentType.Application.Json)
+                applyAdminAuthHeaders()
+                setBody(payload)
+            }
+            if (!response.status.isSuccess() && response.status != HttpStatusCode.Unauthorized) {
+                throwHttpException(response, isAdminEndpoint = true)
+            }
+        }
+    }
+
+    /**
+     * Requests a short-lived WebSocket ticket for /api/v1/realtime/ws.
+     */
+    suspend fun requestRealtimeTicket(): Result<RealtimeTicketData> {
+        return runCatching {
+            val url = "$baseUrl/api/v1/realtime/ticket"
+            val response: HttpResponse = client.post(url) {
+                contentType(ContentType.Application.Json)
+                applyAuthHeaders()
+            }
+            if (response.status.isSuccess()) {
+                val envelope = response.body<ApiEnvelope<RealtimeTicketData>>()
+                if (envelope.success && envelope.data != null) {
+                    envelope.data
+                } else {
+                    throw Exception(envelope.error ?: envelope.message ?: "Failed to request realtime ticket")
+                }
+            } else {
+                throwHttpException(response, isAdminEndpoint = false)
             }
         }
     }

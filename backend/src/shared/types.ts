@@ -25,6 +25,9 @@ export interface Env {
   MASTER_ADMIN_KEY?: string;
   ENCRYPTION_PEPPER?: string;
   JWT_SECRET?: string;
+  JWT_SECRET_MERCHANT?: string;
+  JWT_SECRET_ADMIN?: string;
+  JWT_SECRET_IMPERSONATION?: string;
   CRON_SECRET?: string;
   ENVIRONMENT?: string;
   PRODUCTION_DOMAIN?: string;
@@ -82,7 +85,20 @@ export interface Env {
   TURSO_AUTH_TOKEN?: string;
 }
 
-export type AuthType = 'jwt' | 'api_key' | 'webhook_secret' | 'device';
+export type AuthType = 'jwt' | 'api_key' | 'webhook_secret' | 'device' | 'impersonation';
+
+export interface ImpersonationContext {
+  sessionId: string;
+  parentAdminSessionId: string;
+  adminUserId: string;
+  adminEmail: string;
+  adminRole: 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'SUPPORT_MONITOR';
+  targetMerchantId: string;
+  accessMode: 'READ_ONLY' | 'SUPPORT';
+  deviceType: 'WEB' | 'ANDROID';
+  expiresAt: Date;
+  absoluteExpiresAt: Date;
+}
 
 export interface AppVariables {
   db: AppDb;
@@ -96,6 +112,7 @@ export interface AppVariables {
   sessionId?: string;
   userRole?: string;
   authType?: AuthType;
+  impersonation?: ImpersonationContext;
   adminUserId?: string;
   adminSessionId?: string;
   adminRole?: string;

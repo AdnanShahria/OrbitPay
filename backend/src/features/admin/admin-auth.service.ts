@@ -1,15 +1,21 @@
 import type { Context } from 'hono';
-import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { AppDb } from '../../db/client';
 import { ensureRuntimeSchema } from '../../db/bootstrap';
 import {
   adminAuditLogs,
+  adminMerchantScopes,
   adminSessions,
   adminUsers,
+  impersonationSessions,
+  merchants,
+  paymentIntents,
   type AdminAuthMethod,
   type AdminRole,
   type AdminSessionRecord,
   type AdminUserRecord,
+  type DeviceType,
+  type MonitorAccessMode,
 } from '../../db/schema';
 import {
   generateSecureToken,
@@ -21,23 +27,35 @@ import {
 import {
   AppError,
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   UnauthorizedError,
   ValidationError,
 } from '../../shared/errors';
 import {
-  resolveJwtSecret,
+  ORBIT_ADMIN_AUDIENCE,
+  ORBIT_JWT_ISSUER,
+  ORBIT_MONITOR_AUDIENCE,
+  resolveAdminJwtSecret,
+  resolveImpersonationJwtSecret,
   resolveMasterAdminKey,
   type OrbitAdminJwtClaims,
+  type OrbitMonitorJwtClaims,
 } from '../../shared/middleware';
+import { closePushHubSessions, getMerchantPushHubStatus } from '../../router/push-hub';
+import { resolveAndPersistMerchantSlug } from '../../shared/slug';
 import type { AppContextEnv, Env } from '../../shared/types';
 import type {
   BootstrapAdminDTO,
   CreateAdminUserDTO,
+  ExitImpersonationDTO,
+  ImpersonateProjectDTO,
   UpdateAdminUserDTO,
 } from './admin.schema';
 
-const ADMIN_SESSION_TTL_SECONDS = 24 * 60 * 60; // 24h
+const ADMIN_PASSWORD_SESSION_TTL_SECONDS = 12 * 60 * 60; // 12h
+const ADMIN_MASTER_KEY_SESSION_TTL_SECONDS = 2 * 60 * 60; // 2h
+const IMPERSONATION_ABSOLUTE_CAP_SECONDS = 2 * 60 * 60; // 2h
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
 
 export interface AdminRequestMeta {
@@ -69,6 +87,8 @@ export interface SafeAdminSessionView {
   adminEmail: string | null;
   authMethod: AdminAuthMethod;
   role: AdminRole;
+  deviceType: DeviceType;
+  deviceName: string | null;
   ipAddress: string | null;
   userAgent: string | null;
   lastSeenAt: Date | null;
@@ -107,6 +127,8 @@ function toSafeAdminSession(s: AdminSessionRecord): SafeAdminSessionView {
     adminEmail: s.adminEmail,
     authMethod: s.authMethod,
     role: s.role,
+    deviceType: s.deviceType,
+    deviceName: s.deviceName,
     ipAddress: s.ipAddress,
     userAgent: s.userAgent,
     lastSeenAt: s.lastSeenAt,
@@ -114,6 +136,78 @@ function toSafeAdminSession(s: AdminSessionRecord): SafeAdminSessionView {
     revokedAt: s.revokedAt,
     createdAt: s.createdAt,
   };
+}
+
+/**
+ * Computes whether an admin role/account can enter `SUPPORT` Monitor Mode.
+ * Always `true` for `SUPER_ADMIN` / `ADMIN_OPERATOR`; for `SUPPORT_MONITOR`, `true`
+ * only when at least one `admin_merchant_scopes` row grants `can_resolve_payments = true`.
+ */
+export async function computeCanUseSupportMode(
+  db: AppDb,
+  adminUserId: string,
+  role: AdminRole
+): Promise<boolean> {
+  if (role === 'SUPER_ADMIN' || role === 'ADMIN_OPERATOR') {
+    return true;
+  }
+  if (!adminUserId || adminUserId === 'master_admin') {
+    return false;
+  }
+  const rows = await db
+    .select({ merchantId: adminMerchantScopes.merchantId })
+    .from(adminMerchantScopes)
+    .where(
+      and(
+        eq(adminMerchantScopes.adminUserId, adminUserId),
+        eq(adminMerchantScopes.canResolvePayments, true)
+      )
+    )
+    .limit(1);
+  return Boolean(rows[0]);
+}
+
+/**
+ * Revokes child `impersonation_sessions` tied to the supplied parent admin session IDs
+ * and best-effort closes any tagged Durable Object WebSockets with code `4001`.
+ */
+async function cascadeRevokeImpersonationSessions(
+  db: AppDb,
+  env: Env | undefined,
+  parentSessionIds: string[],
+  now = new Date()
+): Promise<number> {
+  if (parentSessionIds.length === 0) return 0;
+
+  const revoked = await db
+    .update(impersonationSessions)
+    .set({ revokedAt: now })
+    .where(
+      and(
+        inArray(impersonationSessions.parentAdminSessionId, parentSessionIds),
+        isNull(impersonationSessions.revokedAt)
+      )
+    )
+    .returning({
+      id: impersonationSessions.id,
+      targetMerchantId: impersonationSessions.targetMerchantId,
+      parentAdminSessionId: impersonationSessions.parentAdminSessionId,
+    });
+
+  if (env?.PUSH_HUB && revoked.length > 0) {
+    await Promise.allSettled(
+      revoked.map((row) =>
+        closePushHubSessions(env, row.targetMerchantId, {
+          impersonationSessionId: row.id,
+          parentAdminSessionId: row.parentAdminSessionId,
+          code: 4001,
+          reason: 'Parent admin session revoked',
+        })
+      )
+    );
+  }
+
+  return revoked.length;
 }
 
 export function extractAdminRequestMeta(c: Context<AppContextEnv>): AdminRequestMeta {
@@ -178,7 +272,8 @@ export async function loginAdminWithPassword(
   env: Env,
   email: string,
   password: string,
-  meta: AdminRequestMeta
+  meta: AdminRequestMeta,
+  deviceInfo?: { deviceType?: DeviceType; deviceName?: string }
 ) {
   await ensureRuntimeSchema(db);
 
@@ -201,9 +296,11 @@ export async function loginAdminWithPassword(
 
   const now = new Date();
   const iat = Math.floor(now.getTime() / 1000);
-  const exp = iat + ADMIN_SESSION_TTL_SECONDS;
+  const exp = iat + ADMIN_PASSWORD_SESSION_TTL_SECONDS;
   const expiresAt = new Date(exp * 1000);
   const sessionId = `ases_${generateSecureToken(16)}`;
+  const deviceType: DeviceType = deviceInfo?.deviceType ?? 'WEB';
+  const deviceName = deviceInfo?.deviceName?.trim() || null;
 
   const newSession: AdminSessionRecord = {
     id: sessionId,
@@ -211,6 +308,8 @@ export async function loginAdminWithPassword(
     adminEmail: user.email,
     authMethod: 'PASSWORD',
     role: user.role,
+    deviceType,
+    deviceName,
     ipAddress: meta.ipAddress || null,
     userAgent: meta.userAgent || null,
     lastSeenAt: now,
@@ -227,16 +326,23 @@ export async function loginAdminWithPassword(
 
   const claims: OrbitAdminJwtClaims = {
     typ: 'ORBIT_ADMIN_JWT',
+    iss: ORBIT_JWT_ISSUER,
+    aud: ORBIT_ADMIN_AUDIENCE,
+    jti: `jti_${generateSecureToken(12)}`,
     sub: user.id,
     email: user.email,
     role: user.role,
     sid: sessionId,
     authMethod: 'PASSWORD',
     iat,
+    nbf: iat,
     exp,
   };
 
-  const accessToken = await signJwt(claims, resolveJwtSecret(env));
+  const [accessToken, canUseSupportMode] = await Promise.all([
+    signJwt(claims, resolveAdminJwtSecret(env)),
+    computeCanUseSupportMode(db, user.id, user.role),
+  ]);
 
   await recordAdminAudit(db, {
     actor: {
@@ -248,7 +354,7 @@ export async function loginAdminWithPassword(
     action: 'ADMIN_LOGIN_PASSWORD',
     targetType: 'admin_session',
     targetId: sessionId,
-    metadata: { role: user.role },
+    metadata: { role: user.role, deviceType },
   });
 
   return {
@@ -262,20 +368,23 @@ export async function loginAdminWithPassword(
       authMethod: 'PASSWORD' as const,
       isActive: user.isActive,
       lastLoginAt: now,
+      canUseSupportMode,
     },
+    canUseSupportMode,
     hasAdminUsers: true,
   };
 }
 
 /**
- * Authenticates via Master Admin Key, issues a tracked 24h `admin_sessions` row
+ * Authenticates via Master Admin Key, issues a tracked 2h `admin_sessions` row
  * (`authMethod: 'MASTER_KEY'`), signs an `ORBIT_ADMIN_JWT`, and logs an audit event.
  */
 export async function loginAdminWithMasterKey(
   db: AppDb,
   env: Env,
   adminKey: string,
-  meta: AdminRequestMeta
+  meta: AdminRequestMeta,
+  deviceInfo?: { deviceType?: DeviceType; deviceName?: string }
 ) {
   await ensureRuntimeSchema(db);
 
@@ -294,10 +403,12 @@ export async function loginAdminWithMasterKey(
 
   const now = new Date();
   const iat = Math.floor(now.getTime() / 1000);
-  const exp = iat + ADMIN_SESSION_TTL_SECONDS;
+  const exp = iat + ADMIN_MASTER_KEY_SESSION_TTL_SECONDS;
   const expiresAt = new Date(exp * 1000);
   const sessionId = `ases_${generateSecureToken(16)}`;
   const adminEmail = 'master-key@orbit.internal';
+  const deviceType: DeviceType = deviceInfo?.deviceType ?? 'WEB';
+  const deviceName = deviceInfo?.deviceName?.trim() || null;
 
   const newSession: AdminSessionRecord = {
     id: sessionId,
@@ -305,6 +416,8 @@ export async function loginAdminWithMasterKey(
     adminEmail,
     authMethod: 'MASTER_KEY',
     role: 'SUPER_ADMIN',
+    deviceType,
+    deviceName,
     ipAddress: meta.ipAddress || null,
     userAgent: meta.userAgent || null,
     lastSeenAt: now,
@@ -317,16 +430,20 @@ export async function loginAdminWithMasterKey(
 
   const claims: OrbitAdminJwtClaims = {
     typ: 'ORBIT_ADMIN_JWT',
+    iss: ORBIT_JWT_ISSUER,
+    aud: ORBIT_ADMIN_AUDIENCE,
+    jti: `jti_${generateSecureToken(12)}`,
     sub: 'master_admin',
     email: adminEmail,
     role: 'SUPER_ADMIN',
     sid: sessionId,
     authMethod: 'MASTER_KEY',
     iat,
+    nbf: iat,
     exp,
   };
 
-  const accessToken = await signJwt(claims, resolveJwtSecret(env));
+  const accessToken = await signJwt(claims, resolveAdminJwtSecret(env));
   const hasAdminUsers = await hasAnyAdminUsers(db);
 
   await recordAdminAudit(db, {
@@ -339,6 +456,7 @@ export async function loginAdminWithMasterKey(
     action: 'ADMIN_LOGIN_MASTER_KEY',
     targetType: 'admin_session',
     targetId: sessionId,
+    metadata: { deviceType },
   });
 
   return {
@@ -350,7 +468,9 @@ export async function loginAdminWithMasterKey(
       fullName: 'Master Key Admin',
       role: 'SUPER_ADMIN' as const,
       authMethod: 'MASTER_KEY' as const,
+      canUseSupportMode: true,
     },
+    canUseSupportMode: true,
     hasAdminUsers,
   };
 }
@@ -386,6 +506,9 @@ export async function getAdminAuthContext(db: AppDb, c: Context<AppContextEnv>) 
       ? 'MASTER_KEY'
       : 'PASSWORD');
 
+  const effectiveRole = user?.role || adminRole;
+  const canUseSupportMode = await computeCanUseSupportMode(db, user?.id || adminUserId, effectiveRole);
+
   return {
     admin: {
       id: user?.id || adminUserId,
@@ -393,9 +516,11 @@ export async function getAdminAuthContext(db: AppDb, c: Context<AppContextEnv>) 
       fullName:
         user?.fullName ||
         (adminUserId === 'master_admin' ? 'Master Key Admin' : adminEmail),
-      role: user?.role || adminRole,
+      role: effectiveRole,
       authMethod: resolvedAuthMethod,
+      canUseSupportMode,
     },
+    canUseSupportMode,
     session: session ? toSafeAdminSession(session) : null,
     hasAdminUsers,
   };
@@ -458,7 +583,8 @@ export async function bootstrapFirstAdmin(
 export async function logoutAdminSession(
   db: AppDb,
   sessionId: string | undefined,
-  actor: AdminActor
+  actor: AdminActor,
+  env?: Env
 ) {
   await ensureRuntimeSchema(db);
   const now = new Date();
@@ -468,6 +594,8 @@ export async function logoutAdminSession(
       .update(adminSessions)
       .set({ revokedAt: now })
       .where(and(eq(adminSessions.id, sessionId), isNull(adminSessions.revokedAt)));
+
+    await cascadeRevokeImpersonationSessions(db, env, [sessionId], now);
 
     await recordAdminAudit(db, {
       actor,
@@ -481,12 +609,14 @@ export async function logoutAdminSession(
 }
 
 /**
- * Revokes all active admin sessions (optionally keeping the caller's current session).
+ * Revokes all active admin sessions (optionally keeping the caller's current session)
+ * and cascade-revokes all child impersonation sessions.
  */
 export async function logoutAllAdminSessions(
   db: AppDb,
   exceptSessionId: string | undefined,
-  actor: AdminActor
+  actor: AdminActor,
+  env?: Env
 ) {
   await ensureRuntimeSchema(db);
   const now = new Date();
@@ -500,6 +630,13 @@ export async function logoutAllAdminSessions(
     .set({ revokedAt: now })
     .where(whereClause)
     .returning({ id: adminSessions.id });
+
+  await cascadeRevokeImpersonationSessions(
+    db,
+    env,
+    revokedRows.map((r) => r.id),
+    now
+  );
 
   await recordAdminAudit(db, {
     actor,
@@ -555,7 +692,8 @@ export async function listAdminSecurityState(db: AppDb) {
 export async function revokeSpecificAdminSession(
   db: AppDb,
   sessionId: string,
-  actor: AdminActor
+  actor: AdminActor,
+  env?: Env
 ) {
   await ensureRuntimeSchema(db);
 
@@ -574,6 +712,8 @@ export async function revokeSpecificAdminSession(
     .update(adminSessions)
     .set({ revokedAt: now })
     .where(and(eq(adminSessions.id, sessionId), isNull(adminSessions.revokedAt)));
+
+  await cascadeRevokeImpersonationSessions(db, env, [sessionId], now);
 
   await recordAdminAudit(db, {
     actor,
@@ -653,7 +793,8 @@ export async function updateAdminUser(
   id: string,
   input: UpdateAdminUserDTO,
   actor: AdminActor,
-  pepper?: string
+  pepper?: string,
+  env?: Env
 ) {
   await ensureRuntimeSchema(db);
 
@@ -677,6 +818,7 @@ export async function updateAdminUser(
     updatedAt: now,
   };
 
+  const roleChanged = input.role !== undefined && input.role !== existing.role;
   if (input.fullName !== undefined) patch.fullName = input.fullName.trim();
   if (input.role !== undefined) patch.role = input.role;
   if (input.isActive !== undefined) patch.isActive = input.isActive;
@@ -695,12 +837,20 @@ export async function updateAdminUser(
 
   await db.update(adminUsers).set(patch).where(eq(adminUsers.id, id));
 
-  const shouldRevokeSessions = input.isActive === false || passwordWasReset;
+  const shouldRevokeSessions = input.isActive === false || passwordWasReset || roleChanged;
   if (shouldRevokeSessions) {
-    await db
+    const revokedAdminSessions = await db
       .update(adminSessions)
       .set({ revokedAt: now })
-      .where(and(eq(adminSessions.adminUserId, id), isNull(adminSessions.revokedAt)));
+      .where(and(eq(adminSessions.adminUserId, id), isNull(adminSessions.revokedAt)))
+      .returning({ id: adminSessions.id });
+
+    await cascadeRevokeImpersonationSessions(
+      db,
+      env,
+      revokedAdminSessions.map((r) => r.id),
+      now
+    );
   }
 
   const updatedRes = await db
@@ -719,6 +869,7 @@ export async function updateAdminUser(
     metadata: {
       email: updated.email,
       role: updated.role,
+      roleChanged,
       isActive: updated.isActive,
       passwordReset: passwordWasReset,
       sessionsRevoked: shouldRevokeSessions,
@@ -729,5 +880,305 @@ export async function updateAdminUser(
     user: toSafeAdminUser(updated),
     ...(generatedPassword ? { temporaryPassword: generatedPassword } : {}),
     sessionsRevoked: shouldRevokeSessions,
+  };
+}
+
+/**
+ * Issues a short-lived, domain-separated `ORBIT_MONITOR_JWT` impersonation token
+ * bound to a tracked `impersonation_sessions` row and parent `admin_sessions` row.
+ */
+export async function issueImpersonationToken(
+  db: AppDb,
+  env: Env,
+  c: Context<AppContextEnv>,
+  targetMerchantId: string,
+  input: ImpersonateProjectDTO
+) {
+  await ensureRuntimeSchema(db);
+
+  const adminSessionId = c.get('adminSessionId');
+  const adminUserId = c.get('adminUserId') || 'master_admin';
+  const adminEmail = c.get('adminEmail') || 'master-key@orbit.internal';
+  const adminRole = ((c.get('adminRole') as AdminRole | undefined) || 'SUPPORT_MONITOR') as AdminRole;
+  const authMethod = c.get('adminAuthMethod');
+
+  if (authMethod !== 'jwt' || !adminSessionId) {
+    throw new UnauthorizedError(
+      'Bearer ORBIT_ADMIN_JWT session is required to enter Monitor Mode (bare X-Admin-Key is not permitted)'
+    );
+  }
+
+  const now = new Date();
+  const [parentSessionRes, merchantRes] = await Promise.all([
+    db
+      .select()
+      .from(adminSessions)
+      .where(
+        and(
+          eq(adminSessions.id, adminSessionId),
+          isNull(adminSessions.revokedAt),
+          gt(adminSessions.expiresAt, now)
+        )
+      )
+      .limit(1),
+    db
+      .select()
+      .from(merchants)
+      .where(and(eq(merchants.id, targetMerchantId), eq(merchants.isActive, true)))
+      .limit(1),
+  ]);
+
+  const parentSession = parentSessionRes[0];
+  if (!parentSession) {
+    throw new UnauthorizedError('Parent admin session is revoked or expired');
+  }
+
+  const merchant = merchantRes[0];
+  if (!merchant) {
+    throw new NotFoundError(`Active merchant '${targetMerchantId}' not found`);
+  }
+
+  const requestedMode: MonitorAccessMode = input.accessMode ?? 'READ_ONLY';
+  if (adminRole === 'SUPPORT_MONITOR') {
+    const scopeRows = await db
+      .select()
+      .from(adminMerchantScopes)
+      .where(
+        and(
+          eq(adminMerchantScopes.adminUserId, adminUserId),
+          eq(adminMerchantScopes.merchantId, merchant.id)
+        )
+      )
+      .limit(1);
+
+    const scope = scopeRows[0];
+    if (!scope) {
+      throw new ForbiddenError('Support Monitor is not assigned to this merchant');
+    }
+    if (requestedMode === 'SUPPORT' && !scope.canResolvePayments) {
+      throw new ForbiddenError(
+        'Support Monitor does not have permission to resolve payments for this merchant'
+      );
+    }
+  }
+
+  // Detect whether this is a switch from another active impersonation session under the same parent
+  const activePriorRows = await db
+    .select({
+      id: impersonationSessions.id,
+      targetMerchantId: impersonationSessions.targetMerchantId,
+    })
+    .from(impersonationSessions)
+    .where(
+      and(
+        eq(impersonationSessions.parentAdminSessionId, parentSession.id),
+        isNull(impersonationSessions.revokedAt),
+        gt(impersonationSessions.expiresAt, now)
+      )
+    )
+    .limit(5);
+
+  const isSwitch = activePriorRows.some((r) => r.targetMerchantId !== merchant.id);
+
+  const meta = extractAdminRequestMeta(c);
+  const requestedTtl = input.ttlSeconds ?? 900;
+  const maxAbsoluteMs = Math.min(
+    now.getTime() + IMPERSONATION_ABSOLUTE_CAP_SECONDS * 1000,
+    parentSession.expiresAt.getTime()
+  );
+  const expiresAtMs = Math.min(now.getTime() + requestedTtl * 1000, maxAbsoluteMs);
+  const expiresAt = new Date(expiresAtMs);
+  const absoluteExpiresAt = new Date(maxAbsoluteMs);
+  const iat = Math.floor(now.getTime() / 1000);
+  const exp = Math.floor(expiresAtMs / 1000);
+  const absExp = Math.floor(maxAbsoluteMs / 1000);
+  const expiresIn = Math.max(0, exp - iat);
+  const impersonationSessionId = `imp_${generateSecureToken(16)}`;
+  const deviceType: DeviceType = input.deviceType ?? parentSession.deviceType ?? 'ANDROID';
+
+  await db.insert(impersonationSessions).values({
+    id: impersonationSessionId,
+    parentAdminSessionId: parentSession.id,
+    adminUserId,
+    targetMerchantId: merchant.id,
+    accessMode: requestedMode,
+    deviceType,
+    ipAddress: meta.ipAddress || null,
+    userAgent: meta.userAgent || null,
+    expiresAt,
+    absoluteExpiresAt,
+    revokedAt: null,
+    createdAt: now,
+  });
+
+  const claims: OrbitMonitorJwtClaims = {
+    typ: 'ORBIT_MONITOR_JWT',
+    iss: ORBIT_JWT_ISSUER,
+    aud: ORBIT_MONITOR_AUDIENCE,
+    jti: `jti_${generateSecureToken(12)}`,
+    sub: adminUserId,
+    adminEmail,
+    adminRole,
+    merchantId: merchant.id,
+    sid: impersonationSessionId,
+    parentSid: parentSession.id,
+    accessMode: requestedMode,
+    deviceType,
+    iat,
+    nbf: iat,
+    exp,
+    absExp,
+  };
+
+  const secret = await resolveImpersonationJwtSecret(env);
+  const [impersonationToken, slug, stuckRows, pushStatus] = await Promise.all([
+    signJwt(claims, secret),
+    resolveAndPersistMerchantSlug(db, merchant),
+    db
+      .select({
+        manualReviewCount: sql<number>`sum(case when ${paymentIntents.status} = 'MANUAL_REVIEW_REQUIRED' then 1 else 0 end)`,
+        waitingCount: sql<number>`sum(case when ${paymentIntents.status} = 'WAITING_FOR_SMS' then 1 else 0 end)`,
+      })
+      .from(paymentIntents)
+      .where(
+        and(
+          eq(paymentIntents.merchantId, merchant.id),
+          inArray(paymentIntents.status, ['MANUAL_REVIEW_REQUIRED', 'WAITING_FOR_SMS'])
+        )
+      ),
+    env.PUSH_HUB ? getMerchantPushHubStatus(env, merchant.id) : Promise.resolve(null),
+  ]);
+
+  const manualReviewCount = Number(stuckRows[0]?.manualReviewCount) || 0;
+  const waitingCount = Number(stuckRows[0]?.waitingCount) || 0;
+  const stuckCount = manualReviewCount + waitingCount;
+  const recentHeartbeat = merchant.lastSeenAt
+    ? now.getTime() - merchant.lastSeenAt.getTime() < 5 * 60 * 1000
+    : false;
+  const hasLiveAndroidSocket = pushStatus
+    ? (pushStatus.androidSockets ?? pushStatus.activeSockets) > 0
+    : false;
+
+  await recordAdminAudit(db, {
+    actor: {
+      id: adminUserId,
+      email: adminEmail,
+      sessionId: parentSession.id,
+      ipAddress: meta.ipAddress,
+    },
+    action: isSwitch ? 'MONITOR_SWITCH' : 'MONITOR_START',
+    targetType: 'merchant',
+    targetId: merchant.id,
+    metadata: {
+      impersonationSessionId,
+      accessMode: requestedMode,
+      deviceType,
+      expiresAt: expiresAt.toISOString(),
+    },
+  });
+
+  // Strict monitor merchant DTO — NEVER leak webhookSecret, apiKey, deviceApiKey, or fcmToken
+  return {
+    impersonationToken,
+    impersonationSessionId,
+    tokenType: 'Bearer' as const,
+    expiresAt: expiresAt.toISOString(),
+    absoluteExpiresAt: absoluteExpiresAt.toISOString(),
+    expiresIn,
+    accessMode: requestedMode,
+    adminSessionId: parentSession.id,
+    impersonatedByAdminId: adminUserId,
+    merchant: {
+      id: merchant.id,
+      storeName: merchant.storeName,
+      slug,
+      accountMode: merchant.accountMode,
+      verificationMode: merchant.verificationMode,
+      isActive: merchant.isActive,
+      isOnline: recentHeartbeat || hasLiveAndroidSocket,
+      lastSeenAt: merchant.lastSeenAt ? merchant.lastSeenAt.toISOString() : null,
+      manualReviewCount,
+      waitingCount,
+      stuckCount,
+    },
+  };
+}
+
+/**
+ * Exits an active Monitor Mode session, revokes the `impersonation_sessions` row,
+ * logs `MONITOR_EXIT`, and best-effort closes tagged DO WebSockets with code `4001`.
+ */
+export async function exitImpersonation(
+  db: AppDb,
+  env: Env,
+  c: Context<AppContextEnv>,
+  input: ExitImpersonationDTO
+) {
+  await ensureRuntimeSchema(db);
+  const now = new Date();
+  const meta = extractAdminRequestMeta(c);
+  const imp = c.get('impersonation');
+  const adminSessionId = imp?.parentAdminSessionId || c.get('adminSessionId');
+  const adminUserId = imp?.adminUserId || c.get('adminUserId') || 'master_admin';
+  const adminEmail = imp?.adminEmail || c.get('adminEmail') || 'master-key@orbit.internal';
+
+  const conditions = [isNull(impersonationSessions.revokedAt)];
+  if (imp?.sessionId) {
+    conditions.push(eq(impersonationSessions.id, imp.sessionId));
+  } else if (input.impersonationSessionId) {
+    conditions.push(eq(impersonationSessions.id, input.impersonationSessionId));
+    if (adminSessionId) {
+      conditions.push(eq(impersonationSessions.parentAdminSessionId, adminSessionId));
+    }
+  } else if (adminSessionId) {
+    conditions.push(eq(impersonationSessions.parentAdminSessionId, adminSessionId));
+    if (input.merchantId) {
+      conditions.push(eq(impersonationSessions.targetMerchantId, input.merchantId));
+    }
+  } else {
+    throw new UnauthorizedError('Active admin or monitor session required to exit impersonation');
+  }
+
+  const revoked = await db
+    .update(impersonationSessions)
+    .set({ revokedAt: now })
+    .where(and(...conditions))
+    .returning({
+      id: impersonationSessions.id,
+      targetMerchantId: impersonationSessions.targetMerchantId,
+      parentAdminSessionId: impersonationSessions.parentAdminSessionId,
+    });
+
+  if (env.PUSH_HUB && revoked.length > 0) {
+    await Promise.allSettled(
+      revoked.map((row) =>
+        closePushHubSessions(env, row.targetMerchantId, {
+          impersonationSessionId: row.id,
+          code: 4001,
+          reason: 'Exited Monitor Mode',
+        })
+      )
+    );
+  }
+
+  await recordAdminAudit(db, {
+    actor: {
+      id: adminUserId,
+      email: adminEmail,
+      sessionId: adminSessionId || null,
+      ipAddress: meta.ipAddress,
+    },
+    action: 'MONITOR_EXIT',
+    targetType: 'impersonation_session',
+    targetId: revoked[0]?.id || imp?.sessionId || input.impersonationSessionId || 'NONE',
+    metadata: {
+      revokedCount: revoked.length,
+      merchantIds: revoked.map((r) => r.targetMerchantId),
+    },
+  });
+
+  return {
+    exited: true,
+    revokedCount: revoked.length,
   };
 }

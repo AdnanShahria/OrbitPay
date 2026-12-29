@@ -36,8 +36,8 @@ class SmsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val prefs = PreferencesManager(context)
-                if (!prefs.isLoggedIn()) {
-                    Log.d(TAG, "Ignoring incoming SMS while signed out.")
+                if (!prefs.isSmsCaptureAllowed()) {
+                    Log.d(TAG, "Ignoring incoming SMS (signed out, unconfigured, or monitor mode).")
                     return@launch
                 }
                 val database = OrbitDatabase.getDatabase(context)

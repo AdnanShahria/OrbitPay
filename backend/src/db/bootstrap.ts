@@ -269,6 +269,8 @@ const CORE_TABLE_STATEMENTS: readonly string[] = [
     \`admin_email\` text,
     \`auth_method\` text NOT NULL,
     \`role\` text NOT NULL,
+    \`device_type\` text DEFAULT 'WEB' NOT NULL,
+    \`device_name\` text,
     \`ip_address\` text,
     \`user_agent\` text,
     \`last_seen_at\` integer,
@@ -278,6 +280,36 @@ const CORE_TABLE_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS \`idx_admin_sessions_active\` ON \`admin_sessions\` (\`revoked_at\`,\`expires_at\`)`,
   `CREATE INDEX IF NOT EXISTS \`idx_admin_sessions_user\` ON \`admin_sessions\` (\`admin_user_id\`)`,
+  // 0013_monitor_mode_impersonation
+  `CREATE TABLE IF NOT EXISTS \`admin_merchant_scopes\` (
+    \`admin_user_id\` text NOT NULL,
+    \`merchant_id\` text NOT NULL,
+    \`can_resolve_payments\` integer DEFAULT 0 NOT NULL,
+    \`created_by_admin_id\` text,
+    \`created_at\` integer NOT NULL,
+    PRIMARY KEY(\`admin_user_id\`, \`merchant_id\`),
+    FOREIGN KEY (\`admin_user_id\`) REFERENCES \`admin_users\`(\`id\`) ON UPDATE no action ON DELETE no action,
+    FOREIGN KEY (\`merchant_id\`) REFERENCES \`merchants\`(\`id\`) ON UPDATE no action ON DELETE no action
+  )`,
+  `CREATE INDEX IF NOT EXISTS \`idx_admin_merchant_scopes_merchant\` ON \`admin_merchant_scopes\` (\`merchant_id\`)`,
+  `CREATE TABLE IF NOT EXISTS \`impersonation_sessions\` (
+    \`id\` text PRIMARY KEY NOT NULL,
+    \`parent_admin_session_id\` text NOT NULL,
+    \`admin_user_id\` text NOT NULL,
+    \`target_merchant_id\` text NOT NULL,
+    \`access_mode\` text DEFAULT 'READ_ONLY' NOT NULL,
+    \`device_type\` text DEFAULT 'WEB' NOT NULL,
+    \`ip_address\` text,
+    \`user_agent\` text,
+    \`expires_at\` integer NOT NULL,
+    \`absolute_expires_at\` integer NOT NULL,
+    \`revoked_at\` integer,
+    \`created_at\` integer NOT NULL,
+    FOREIGN KEY (\`parent_admin_session_id\`) REFERENCES \`admin_sessions\`(\`id\`) ON UPDATE no action ON DELETE no action,
+    FOREIGN KEY (\`target_merchant_id\`) REFERENCES \`merchants\`(\`id\`) ON UPDATE no action ON DELETE no action
+  )`,
+  `CREATE INDEX IF NOT EXISTS \`idx_impersonation_parent\` ON \`impersonation_sessions\` (\`parent_admin_session_id\`,\`revoked_at\`)`,
+  `CREATE INDEX IF NOT EXISTS \`idx_impersonation_merchant\` ON \`impersonation_sessions\` (\`target_merchant_id\`,\`revoked_at\`)`,
   `CREATE TABLE IF NOT EXISTS \`admin_audit_logs\` (
     \`id\` text PRIMARY KEY NOT NULL,
     \`admin_user_id\` text,
@@ -412,6 +444,10 @@ const ALTER_COLUMN_STATEMENTS: readonly string[] = [
   // 0012_viewable_encrypted_api_keys
   `ALTER TABLE \`merchants\` ADD COLUMN \`api_key_encrypted\` text`,
   `ALTER TABLE \`merchant_projects\` ADD COLUMN \`api_key_encrypted\` text`,
+
+  // 0013_monitor_mode_impersonation
+  `ALTER TABLE \`admin_sessions\` ADD COLUMN \`device_type\` text DEFAULT 'WEB' NOT NULL`,
+  `ALTER TABLE \`admin_sessions\` ADD COLUMN \`device_name\` text`,
 ];
 
 const POST_ALTER_INDEX_STATEMENTS: readonly string[] = [
@@ -438,6 +474,8 @@ const CORE_HEALTH_TABLES = [
   'admin_users',
   'admin_sessions',
   'admin_audit_logs',
+  'admin_merchant_scopes',
+  'impersonation_sessions',
   'platform_settings',
 ] as const;
 
@@ -460,6 +498,9 @@ async function probeSchemaParity(db: AppDb, d1?: D1Database): Promise<boolean> {
       await d1.batch([
         d1.prepare('SELECT 1 FROM `merchant_project_wallets` LIMIT 1'),
         d1.prepare('SELECT 1 FROM `platform_settings` LIMIT 1'),
+        d1.prepare('SELECT 1 FROM `admin_merchant_scopes` LIMIT 1'),
+        d1.prepare('SELECT 1 FROM `impersonation_sessions` LIMIT 1'),
+        d1.prepare('SELECT `device_type`, `device_name` FROM `admin_sessions` LIMIT 1'),
         d1.prepare('SELECT `due_amount` FROM `merchant_orders` LIMIT 1'),
         d1.prepare('SELECT `slug`, `api_key_encrypted` FROM `merchants` LIMIT 1'),
         d1.prepare('SELECT `api_key_encrypted` FROM `merchant_projects` LIMIT 1'),
@@ -469,6 +510,9 @@ async function probeSchemaParity(db: AppDb, d1?: D1Database): Promise<boolean> {
 
     await db.run(sql.raw('SELECT 1 FROM `merchant_project_wallets` LIMIT 1'));
     await db.run(sql.raw('SELECT 1 FROM `platform_settings` LIMIT 1'));
+    await db.run(sql.raw('SELECT 1 FROM `admin_merchant_scopes` LIMIT 1'));
+    await db.run(sql.raw('SELECT 1 FROM `impersonation_sessions` LIMIT 1'));
+    await db.run(sql.raw('SELECT `device_type`, `device_name` FROM `admin_sessions` LIMIT 1'));
     await db.run(sql.raw('SELECT `api_key_encrypted` FROM `merchants` LIMIT 1'));
     await db.run(sql.raw('SELECT `api_key_encrypted` FROM `merchant_projects` LIMIT 1'));
     return true;

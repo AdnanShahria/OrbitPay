@@ -37,6 +37,7 @@ object PersistentOrderAlertManager {
     ) {
         val appContext = context.applicationContext
         val prefs = PreferencesManager(appContext)
+        if (prefs.isMonitorMode) return
         val keysToCheck = buildList {
             if (refKey.isNotBlank()) add(refKey)
             if (paymentIntentId.isNotBlank()) add("intent_$paymentIntentId")
@@ -63,7 +64,7 @@ object PersistentOrderAlertManager {
     fun repostIfPending(context: Context) {
         val appContext = context.applicationContext
         val prefs = PreferencesManager(appContext)
-        if (!prefs.isLoggedIn()) return
+        if (prefs.isMonitorMode || !prefs.isLoggedIn()) return
         val unhandledRefs = prefs.pendingOrderAlertRefs.filterNot { prefs.isNotificationHandled(it) }
         if (unhandledRefs.isEmpty()) {
             if (prefs.pendingOrderAlertRefs.isNotEmpty()) {

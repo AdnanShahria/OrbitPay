@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -65,6 +66,8 @@ import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.PersistentOrderAlertManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
+import com.orbitsaas.payment.ui.components.MerchantSwitcherSheet
+import com.orbitsaas.payment.ui.components.MonitorStatusStrip
 import com.orbitsaas.payment.ui.diagnostics.DiagnosticsScreen
 import com.orbitsaas.payment.ui.history.HistoryScreen
 import com.orbitsaas.payment.ui.links.PaymentLinksScreen
@@ -192,6 +195,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkAndStartForegroundService() {
         val state = viewModel.uiState.value
+        if (state.isMonitorMode) {
+            StickyForegroundService.cancelForegroundNotification(this)
+            StickyForegroundService.stopService(this)
+            SilentWatchdogScheduler.cancel(this)
+            if (state.impersonatedMerchantId.isNotBlank()) {
+                ForegroundPushManager.onAppForegrounded(this)
+            } else {
+                ForegroundPushManager.disconnect()
+            }
+            return
+        }
         if (state.isLoggedIn) {
             SilentWatchdogScheduler.scheduleNext(this)
         }
@@ -259,6 +273,27 @@ fun OrbitPaymentApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     var canInstallPackages by remember {
         mutableStateOf(AppUpdateManager.canInstallPackages(context))
+    }
+    var showMerchantSwitcher by remember { mutableStateOf(false) }
+
+    val activeMonitorMerchant = remember(uiState.monitorMerchants, uiState.impersonatedMerchantId) {
+        uiState.monitorMerchants.firstOrNull { it.id == uiState.impersonatedMerchantId }
+    }
+
+    LaunchedEffect(uiState.shouldOpenMerchantSwitcher, uiState.isMonitorMode, uiState.isLoggedIn) {
+        if (uiState.shouldOpenMerchantSwitcher && uiState.isMonitorMode && uiState.isLoggedIn) {
+            showMerchantSwitcher = true
+            viewModel.consumeShouldOpenMerchantSwitcher()
+            if (uiState.monitorMerchants.isEmpty()) {
+                viewModel.refreshMonitorMerchants(force = true)
+            }
+        }
+    }
+
+    val openMerchantSwitcher: () -> Unit = {
+        viewModel.clearSwitchMerchantError()
+        showMerchantSwitcher = true
+        viewModel.refreshMonitorMerchants(force = true)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -393,14 +428,27 @@ fun OrbitPaymentApp(
             }
         }
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = startDestination,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
         ) {
+            if (uiState.isMonitorMode && uiState.isLoggedIn) {
+                MonitorStatusStrip(
+                    storeName = uiState.impersonatedMerchantName,
+                    accessMode = uiState.activeMonitorAccessMode,
+                    onSwitchClick = openMerchantSwitcher,
+                    modifier = Modifier.statusBarsPadding()
+                )
+            }
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+            ) {
             composable(Screen.Dashboard.route) {
                 DashboardScreen(
                     state = uiState,
@@ -425,12 +473,22 @@ fun OrbitPaymentApp(
                     onRefreshIntents = { viewModel.refreshPaymentIntents() },
                     onClearFocusedIntent = { viewModel.clearFocusedPaymentIntent() },
                     onOpenDiagnostics = navigateToDiagnostics,
-                    onSearchClick = navigateToSearch
+                    onSearchClick = navigateToSearch,
+                    onSwitchMerchantClick = openMerchantSwitcher
                 )
             }
 
             composable(Screen.Verify.route) {
-                VerifyScreen(onSearchClick = navigateToSearch)
+                VerifyScreen(
+                    onSearchClick = navigateToSearch,
+                    isMonitorMode = uiState.isMonitorMode,
+                    activeMerchantName = uiState.impersonatedMerchantName,
+                    activeMerchantStuckCount = activeMonitorMerchant?.stuckCount ?: 0,
+                    activeMerchantOnline = activeMonitorMerchant?.isOnline ?: uiState.isOnline,
+                    activeMonitorAccessMode = uiState.activeMonitorAccessMode,
+                    merchantSwitchVersion = uiState.merchantSwitchVersion,
+                    onSwitchMerchantClick = openMerchantSwitcher
+                )
             }
 
             composable(Screen.Links.route) {
@@ -594,7 +652,14 @@ fun OrbitPaymentApp(
                         navController.navigate(Screen.Settings.route)
                     },
                     onToggleTheme = { viewModel.toggleTheme() },
-                    onClearError = { viewModel.clearLoginError() }
+                    onClearError = { viewModel.clearLoginError() },
+                    onMonitorLoginClick = { serverUrl, email, password ->
+                        viewModel.loginMonitorAdmin(serverUrl, email, password) {
+                            navController.navigate(Screen.Dashboard.route) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
+                    }
                 )
             }
 
@@ -630,15 +695,59 @@ fun OrbitPaymentApp(
                         viewModel.testConnection(serverUrl, merchantId, deviceKey, onResult)
                     },
                     onLogoutClick = {
-                        viewModel.logoutMerchant {
+                        val onDone: () -> Unit = {
+                            showMerchantSwitcher = false
                             navController.navigate(Screen.Login.route) {
                                 popUpTo(0) { inclusive = true }
                             }
                         }
-                    }
+                        if (uiState.isMonitorMode) {
+                            viewModel.logoutMonitorAdmin(onDone)
+                        } else {
+                            viewModel.logoutMerchant(onDone)
+                        }
+                    },
+                    onAccessModeChange = { nextMode ->
+                        viewModel.setMonitorAccessMode(nextMode)
+                    },
+                    onSwitchMerchantClick = openMerchantSwitcher
                 )
             }
         }
+        }
+    }
+
+    if (showMerchantSwitcher && uiState.isMonitorMode && uiState.isLoggedIn) {
+        MerchantSwitcherSheet(
+            merchants = uiState.monitorMerchants,
+            activeMerchantId = uiState.impersonatedMerchantId,
+            isLoading = uiState.isMonitorMerchantsLoading,
+            isSwitching = uiState.isSwitchingMerchant,
+            errorMessage = uiState.switchMerchantError,
+            onDismiss = {
+                if (!uiState.isSwitchingMerchant) {
+                    showMerchantSwitcher = false
+                    viewModel.clearSwitchMerchantError()
+                }
+            },
+            onSelectMerchant = { target ->
+                val targetMode = if (
+                    uiState.activeMonitorAccessMode.equals("SUPPORT", ignoreCase = true) &&
+                    target.accessModeAllowed.equals("SUPPORT", ignoreCase = true) &&
+                    uiState.canUseSupportMode
+                ) {
+                    "SUPPORT"
+                } else {
+                    "READ_ONLY"
+                }
+                viewModel.switchMonitorMerchant(target.id, targetMode) { success ->
+                    if (success) {
+                        showMerchantSwitcher = false
+                    }
+                }
+            },
+            onRefresh = { viewModel.refreshMonitorMerchants(force = true) }
+        )
     }
 
     if (updateState.shouldShowDialog) {

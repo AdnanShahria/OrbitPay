@@ -115,6 +115,193 @@ export function maskCheckoutDeviceStatus(snapshot: DeviceStatusSnapshot): Device
   };
 }
 
+export interface EscalationSummary {
+  code: EscalationReason | string;
+  expectedAmountBdt: number;
+  uniqueAmountBdt: number;
+  receivedAmountBdt: number | null;
+  amountDeltaBdt: number | null;
+  receivedAmountSource: 'SMS_LEDGER' | 'BUYER_SUBMITTED' | 'NONE';
+  titleEn: string;
+  explanationEn: string;
+  explanationBn: string;
+  recommendedAction: string;
+}
+
+/**
+ * Read-only display helper that builds bilingual EN/BN escalation context using
+ * authoritative `sms_ledger.amount` when available (falling back to buyer-submitted
+ * `paidAmount` only when no SMS row is linked). Does NOT alter any matching threshold.
+ */
+export function buildEscalationSummary(
+  intent: Pick<
+    PaymentIntentRecord,
+    'escalationReason' | 'baseAmount' | 'uniqueAmount' | 'paidAmount' | 'trustFlag'
+  >,
+  smsAmount?: number | null
+): EscalationSummary | null {
+  const code = intent.escalationReason;
+  if (!code) return null;
+
+  const expectedAmountBdt = Math.round((Number(intent.baseAmount) || 0) * 100) / 100;
+  const uniqueAmountBdt = Math.round((Number(intent.uniqueAmount) || 0) * 100) / 100;
+
+  let receivedAmountBdt: number | null = null;
+  let receivedAmountSource: 'SMS_LEDGER' | 'BUYER_SUBMITTED' | 'NONE' = 'NONE';
+
+  if (typeof smsAmount === 'number' && Number.isFinite(smsAmount) && smsAmount > 0) {
+    receivedAmountBdt = Math.round(smsAmount * 100) / 100;
+    receivedAmountSource = 'SMS_LEDGER';
+  } else if (
+    typeof intent.paidAmount === 'number' &&
+    Number.isFinite(intent.paidAmount) &&
+    intent.paidAmount > 0
+  ) {
+    receivedAmountBdt = Math.round(intent.paidAmount * 100) / 100;
+    receivedAmountSource = 'BUYER_SUBMITTED';
+  }
+
+  const amountDeltaBdt =
+    receivedAmountBdt !== null
+      ? Math.round((receivedAmountBdt - expectedAmountBdt) * 100) / 100
+      : null;
+
+  const absDelta = amountDeltaBdt !== null ? Math.abs(amountDeltaBdt) : null;
+  const fmt = (n: number | null) => (n === null ? '—' : `৳${n.toFixed(2).replace(/\.00$/, '')}`);
+
+  switch (code) {
+    case 'UNDERPAID_AMOUNT':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: absDelta !== null ? `Short by ${fmt(absDelta)}` : 'Underpaid Amount',
+        explanationEn:
+          receivedAmountBdt !== null
+            ? `Received ${fmt(receivedAmountBdt)} (${receivedAmountSource === 'SMS_LEDGER' ? 'verified SMS' : 'submitted'}) vs expected ${fmt(expectedAmountBdt)}.`
+            : `Received amount is below the expected ${fmt(expectedAmountBdt)}.`,
+        explanationBn:
+          receivedAmountBdt !== null
+            ? `প্রাপ্ত টাকা ${fmt(receivedAmountBdt)}, প্রত্যাশিত ${fmt(expectedAmountBdt)} (${fmt(absDelta)} কম)।`
+            : `প্রাপ্ত টাকা প্রত্যাশিত ${fmt(expectedAmountBdt)} এর চেয়ে কম।`,
+        recommendedAction: 'Confirm with buyer or manually approve shortfall if acceptable.',
+      };
+    case 'OVERPAID_AMOUNT_MISMATCH':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: absDelta !== null ? `Overpaid by ${fmt(absDelta)}` : 'Overpayment Mismatch',
+        explanationEn:
+          receivedAmountBdt !== null
+            ? `Received ${fmt(receivedAmountBdt)} vs expected ${fmt(expectedAmountBdt)}. Manual verification recommended.`
+            : `Overpaid amount differs from expected ${fmt(expectedAmountBdt)}.`,
+        explanationBn:
+          receivedAmountBdt !== null
+            ? `প্রাপ্ত টাকা ${fmt(receivedAmountBdt)}, প্রত্যাশিত ${fmt(expectedAmountBdt)} (${fmt(absDelta)} বেশি)।`
+            : `প্রাপ্ত টাকা প্রত্যাশিত ${fmt(expectedAmountBdt)} এর চেয়ে বেশি।`,
+        recommendedAction: 'Review extra amount and approve or arrange refund.',
+      };
+    case 'TRUST_FLAG_ANOMALY':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Trust Verification Flag',
+        explanationEn: `Anti-spoofing shield flagged this SMS${intent.trustFlag ? ` (${intent.trustFlag})` : ''}.`,
+        explanationBn: `অ্যান্টি-স্পুফিং শিল্ড এই SMS সন্দেহজনক হিসেবে চিহ্নিত করেছে${intent.trustFlag ? ` (${intent.trustFlag})` : ''}।`,
+        recommendedAction: 'Verify TrxID directly in official MFS app before approving.',
+      };
+    case 'SENDER_MISMATCH':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Sender Number Mismatch',
+        explanationEn: 'SMS sender number did not match the buyer-submitted number.',
+        explanationBn: 'SMS প্রেরকের নম্বর ক্রেতার দেওয়া নম্বরের সাথে মেলেনি।',
+        recommendedAction: 'Confirm payment source with the buyer before approving.',
+      };
+    case 'STALE_SMS_TIMESTAMP':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Old SMS Timestamp',
+        explanationEn: 'The matched SMS timestamp falls outside the allowed checkout window.',
+        explanationBn: 'SMS-এর সময় অনুমোদিত চেকআউট সময়সীমার বাইরে।',
+        recommendedAction: 'Check that this TrxID was not reused from an earlier payment.',
+      };
+    case 'GRACE_PERIOD_EXCEEDED':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Waiting Window Expired',
+        explanationEn: 'Grace period expired before a matching SMS arrived.',
+        explanationBn: 'নির্ধারিত সময়ের মধ্যে মিল থাকা SMS পাওয়া যায়নি।',
+        recommendedAction: 'Check SMS inbox or approve manually after verifying receipt.',
+      };
+    case 'PURE_MANUAL_MODE':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Manual Review Mode',
+        explanationEn: 'This payment requires manual approval because pure manual verification is active.',
+        explanationBn: 'ম্যানুয়াল ভেরিফিকেশন মোড চালু থাকায় এই পেমেন্ট হাতে যাচাই করতে হবে।',
+        recommendedAction: 'Verify TrxID and approve or reject manually.',
+      };
+    case 'DEVICE_OFFLINE_IMMEDIATE':
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Companion Device Offline',
+        explanationEn: 'Merchant SMS companion device was offline when buyer submitted TrxID.',
+        explanationBn: 'ক্রেতা TrxID জমা দেওয়ার সময় মার্চেন্টের Android ডিভাইস অফলাইন ছিল।',
+        recommendedAction: 'Sync companion device or verify manually in MFS app.',
+      };
+    default:
+      return {
+        code,
+        expectedAmountBdt,
+        uniqueAmountBdt,
+        receivedAmountBdt,
+        amountDeltaBdt,
+        receivedAmountSource,
+        titleEn: 'Manual Review Required',
+        explanationEn: `Payment escalated for manual review (${code}).`,
+        explanationBn: `এই পেমেন্টটি ম্যানুয়াল রিভিউয়ের জন্য পাঠানো হয়েছে (${code})।`,
+        recommendedAction: 'Review details and approve or reject manually.',
+      };
+  }
+}
+
 /**
  * Evaluates all 5 deterministic anti-wrong-payment factors (F1-F5) before atomic CAS (F6).
  */
@@ -184,6 +371,14 @@ export function evaluateSixFactors(params: {
   // auto-verify immediately even when sender mobile number is omitted or differs.
 
   // F4: Minimum Amount Policy (Reject Underpaid, Auto-Verify Overpaid when TrxID matches)
+  // NOTE: Do NOT change the ৳2 / ৳5 underpaid/overpaid pass/fail thresholds.
+  if (!Number.isFinite(sms.amount) || sms.amount <= 0) {
+    return {
+      ok: false,
+      escalationReason: 'TRUST_FLAG_ANOMALY',
+      reason: 'Invalid SMS amount received',
+    };
+  }
   if (sms.amount < baseAmount - 0.001) {
     return {
       ok: false,

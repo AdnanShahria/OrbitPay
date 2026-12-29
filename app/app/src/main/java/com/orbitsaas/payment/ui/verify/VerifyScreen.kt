@@ -81,6 +81,7 @@ import com.orbitsaas.payment.R
 import com.orbitsaas.payment.data.remote.LedgerDto
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
+import com.orbitsaas.payment.ui.components.ActiveMerchantPill
 import com.orbitsaas.payment.ui.components.ApproveIntentDialog
 import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
 import com.orbitsaas.payment.ui.components.FeedFilterState
@@ -91,9 +92,11 @@ import com.orbitsaas.payment.ui.components.PaymentIntentCard
 import com.orbitsaas.payment.ui.components.ProjectTagChip
 import com.orbitsaas.payment.ui.components.ProviderBadgeChip
 import com.orbitsaas.payment.ui.components.ProviderDot
+import com.orbitsaas.payment.ui.components.ReadOnlyMonitorNotice
 import com.orbitsaas.payment.ui.components.RejectIntentDialog
 import com.orbitsaas.payment.ui.components.SegmentedPillTabs
 import com.orbitsaas.payment.ui.components.StatusPill
+import com.orbitsaas.payment.ui.components.SupportResolveSheet
 import com.orbitsaas.payment.ui.components.TriggerTimeBadge
 import com.orbitsaas.payment.ui.components.TrustWarningBadge
 import com.orbitsaas.payment.ui.components.filterAndSortFeedItems
@@ -128,6 +131,13 @@ private data class PendingMatchConfirmation(
 @Composable
 fun VerifyScreen(
     onSearchClick: () -> Unit = {},
+    isMonitorMode: Boolean = false,
+    activeMerchantName: String = "",
+    activeMerchantStuckCount: Int = 0,
+    activeMerchantOnline: Boolean = true,
+    activeMonitorAccessMode: String = "READ_ONLY",
+    merchantSwitchVersion: Int = 0,
+    onSwitchMerchantClick: () -> Unit = {},
     viewModel: VerifyViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -135,6 +145,21 @@ fun VerifyScreen(
     var pendingConfirm by remember { mutableStateOf<PendingMatchConfirmation?>(null) }
     var pendingApproveIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
     var pendingRejectIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
+    var supportResolveIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
+
+    val effectiveMonitorMode = isMonitorMode || state.isMonitorMode
+    val effectiveAccessMode = if (isMonitorMode) activeMonitorAccessMode else state.activeMonitorAccessMode
+    val isReadOnlyMonitor = effectiveMonitorMode && !effectiveAccessMode.equals("SUPPORT", ignoreCase = true)
+
+    LaunchedEffect(merchantSwitchVersion) {
+        if (merchantSwitchVersion > 0) {
+            supportResolveIntent = null
+            pendingApproveIntent = null
+            pendingRejectIntent = null
+            pendingConfirm = null
+            viewModel.onMerchantSwitched()
+        }
+    }
 
     val isActiveTabLoading = when (state.selectedTab) {
         VerifyTab.REVIEW_QUEUE -> state.isLoadingReviewIntents
@@ -160,13 +185,23 @@ fun VerifyScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        Text(
-                            text = stringResource(R.string.verify_subtitle),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (effectiveMonitorMode) {
+                            ActiveMerchantPill(
+                                storeName = activeMerchantName.ifBlank { state.storeName },
+                                stuckCount = activeMerchantStuckCount,
+                                isOnline = activeMerchantOnline,
+                                onClick = onSwitchMerchantClick,
+                                compact = true
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.verify_subtitle),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -300,6 +335,11 @@ fun VerifyScreen(
                                     onRejectClick = { pendingRejectIntent = intent },
                                     onDynamicActionClick = { action ->
                                         viewModel.triggerIntentAction(intent.id, action.id, action.label)
+                                    },
+                                    isMonitorMode = effectiveMonitorMode,
+                                    monitorAccessMode = effectiveAccessMode,
+                                    onSupportResolveClick = {
+                                        supportResolveIntent = intent
                                     }
                                 )
                             }
@@ -330,10 +370,16 @@ fun VerifyScreen(
                                 )
                             }
                         } else {
+                            if (isReadOnlyMonitor) {
+                                item {
+                                    ReadOnlyMonitorNotice()
+                                }
+                            }
                             itemsIndexed(filteredUnclaimedItems, key = { _, it -> it.id }) { index, sms ->
                                 UnclaimedSmsCard(
                                     sms = sms,
                                     serialNumber = index + 1,
+                                    enabled = !isReadOnlyMonitor,
                                     onClick = { viewModel.selectSms(sms) }
                                 )
                             }
@@ -373,6 +419,7 @@ fun VerifyScreen(
                                     order = order,
                                     serialNumber = index + 1,
                                     isActionInProgress = state.actionInProgressOrderId == order.externalOrderId,
+                                    isReadOnlyMonitor = isReadOnlyMonitor,
                                     onActionClick = { action ->
                                         viewModel.performOrderAction(order.externalOrderId, action)
                                     }
@@ -413,6 +460,35 @@ fun VerifyScreen(
                     isUnverify
                 )
                 pendingRejectIntent = null
+            }
+        )
+    }
+
+    supportResolveIntent?.let { intent ->
+        val expected = intent.baseAmount.takeIf { it > 0.0 } ?: intent.uniqueAmount.takeIf { it > 0.0 }
+        val received = intent.paidAmount
+        val delta = if (expected != null && received != null) received - expected else null
+        val isCorrectionReject = intent.status.equals("REJECTED", ignoreCase = true)
+        val isUnverify = intent.status.equals("VERIFIED", ignoreCase = true)
+        SupportResolveSheet(
+            intentId = intent.id,
+            expectedAmount = expected,
+            receivedAmount = received,
+            deltaBdt = delta,
+            onDismiss = { supportResolveIntent = null },
+            onConfirmApprove = { reason ->
+                viewModel.resolvePaymentIntent(intent.id, "APPROVE", intent.stateVersion, reason, isCorrectionReject)
+                supportResolveIntent = null
+            },
+            onConfirmReject = { reason ->
+                viewModel.resolvePaymentIntent(
+                    intent.id,
+                    if (isUnverify) "UNVERIFY" else "REJECT",
+                    intent.stateVersion,
+                    reason,
+                    isUnverify
+                )
+                supportResolveIntent = null
             }
         )
     }
@@ -565,6 +641,7 @@ fun VerifyScreen(
 private fun UnclaimedSmsCard(
     sms: LedgerDto,
     serialNumber: Int? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -578,7 +655,7 @@ private fun UnclaimedSmsCard(
             .defaultMinSize(minHeight = 48.dp)
             .clip(cardShape)
             .border(1.dp, MaterialTheme.colorScheme.outline, cardShape)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         shape = cardShape
@@ -673,6 +750,7 @@ private fun VerifyOrderActionCard(
     order: MerchantOrderDto,
     serialNumber: Int? = null,
     isActionInProgress: Boolean,
+    isReadOnlyMonitor: Boolean = false,
     onActionClick: (String) -> Unit
 ) {
     val cardShape = RoundedCornerShape(20.dp)
@@ -808,6 +886,9 @@ private fun VerifyOrderActionCard(
                 )
             }
 
+            if (isReadOnlyMonitor) {
+                ReadOnlyMonitorNotice()
+            } else {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -881,6 +962,7 @@ private fun VerifyOrderActionCard(
                         )
                     }
                 }
+            }
             }
         }
         }

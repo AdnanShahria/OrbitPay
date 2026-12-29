@@ -118,6 +118,43 @@ export async function broadcastRealtimeToMerchantWeb(
 }
 
 /**
+ * Best-effort closes any Durable Object WebSockets tagged with an impersonation session ID
+ * or parent admin session ID using close code `4001` (Session revoked).
+ */
+export async function closePushHubSessions(
+  env: Env | undefined,
+  roomId: string,
+  params: {
+    impersonationSessionId?: string;
+    parentAdminSessionId?: string;
+    code?: number;
+    reason?: string;
+  }
+): Promise<number> {
+  if (!env?.PUSH_HUB || !roomId) return 0;
+  if (!params.impersonationSessionId && !params.parentAdminSessionId) return 0;
+
+  try {
+    const stub = env.PUSH_HUB.get(env.PUSH_HUB.idFromName(roomId));
+    const res = await stub.fetch('https://push-hub.internal/close-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        impersonationSessionId: params.impersonationSessionId,
+        parentAdminSessionId: params.parentAdminSessionId,
+        code: params.code ?? 4001,
+        reason: params.reason ?? 'Session revoked',
+      }),
+    });
+    if (!res.ok) return 0;
+    const json = (await res.json()) as { closed?: number };
+    return Number(json.closed || 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Queries the active WebSocket connection count for a merchant's MerchantPushHub Durable Object.
  */
 export async function getMerchantPushHubStatus(

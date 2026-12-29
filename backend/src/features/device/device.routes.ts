@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import { merchantDevices, merchants } from '../../db/schema';
+import { ForbiddenError } from '../../shared/errors';
 import type { AppContextEnv } from '../../shared/types';
 import {
   authDeviceMiddleware,
@@ -39,6 +40,9 @@ const router = new Hono<AppContextEnv>();
  * Authenticated via X-Device-Key header or Bearer JWT.
  */
 router.post('/ingest', authDeviceMiddleware, async (c) => {
+  if (c.get('authType') === 'impersonation') {
+    throw new ForbiddenError('SMS ingestion is strictly forbidden in Monitor Mode', 'MONITOR_ROUTE_FORBIDDEN');
+  }
   const db = c.get('db');
   const merchant = c.get('merchant')!;
   const deviceId = c.get('deviceId');
@@ -74,6 +78,9 @@ router.get('/stats', authMerchantOrDeviceMiddleware, async (c) => {
  * Companion app background pings to maintain live online status and register FCM token.
  */
 router.post('/heartbeat', authDeviceMiddleware, async (c) => {
+  if (c.get('authType') === 'impersonation') {
+    throw new ForbiddenError('Device heartbeat is strictly forbidden in Monitor Mode', 'MONITOR_ROUTE_FORBIDDEN');
+  }
   const db = c.get('db');
   const merchantId = c.get('merchantId')!;
   const deviceId = c.get('deviceId');
@@ -182,6 +189,9 @@ router.post('/manual-match', authDeviceMiddleware, async (c) => {
  * self-hosted MerchantPushHub Durable Object WebSocket.
  */
 router.get('/ws', authDeviceMiddleware, async (c) => {
+  if (c.get('authType') === 'impersonation') {
+    throw new ForbiddenError('Android device WebSocket is strictly forbidden in Monitor Mode', 'MONITOR_ROUTE_FORBIDDEN');
+  }
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
     return c.json({ success: false, error: 'WebSocket upgrade required' }, 426);
   }

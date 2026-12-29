@@ -22,7 +22,7 @@ class BootReceiver : BroadcastReceiver() {
             Log.i(TAG, "Boot event detected: $action. Restoring silent sync & watchdog...")
             val appContext = context.applicationContext
             val prefs = runCatching { PreferencesManager(appContext) }.getOrNull() ?: return
-            if (!prefs.isLoggedIn()) return
+            if (!prefs.isLoggedIn() || prefs.isMonitorMode) return
 
             OrbitApplication.ensurePeriodicSyncWorker(appContext)
             SyncWorker.enqueueImmediateSync(appContext)

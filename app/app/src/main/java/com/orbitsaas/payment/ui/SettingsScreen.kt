@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,12 +72,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orbitsaas.payment.BuildConfig
 import com.orbitsaas.payment.R
+import com.orbitsaas.payment.ui.components.MonitorProfileCard
 import com.orbitsaas.payment.ui.components.StatusPill
 import com.orbitsaas.payment.ui.locale.LocaleHelper
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusGrayBg
 import com.orbitsaas.payment.ui.theme.StatusGreenBg
-import com.orbitsaas.payment.ui.theme.StatusRed
 import com.orbitsaas.payment.ui.viewmodel.DashboardUiState
 import com.orbitsaas.payment.update.AppUpdateManager
 import com.orbitsaas.payment.update.UpdateStatus
@@ -95,7 +97,9 @@ fun SettingsScreen(
     onTestConnection: (serverUrl: String, merchantId: String, deviceKey: String, (Boolean, String) -> Unit) -> Unit,
     onLogoutClick: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
-    onOpenSetupGuide: () -> Unit = {}
+    onOpenSetupGuide: () -> Unit = {},
+    onAccessModeChange: (String) -> Unit = {},
+    onSwitchMerchantClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -103,6 +107,7 @@ fun SettingsScreen(
 
     val selectedLanguage by LocaleHelper.languageFlow.collectAsState()
     var versionNoticeExpanded by remember { mutableStateOf(true) }
+    var showExitMonitorDialog by remember { mutableStateOf(false) }
 
     val redFg = OrbitSemanticColors.statusRed
     val cardShape = RoundedCornerShape(16.dp)
@@ -153,6 +158,21 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 0. Monitor Profile Card (top of Settings while in Monitor Mode)
+            if (state.isMonitorMode) {
+                MonitorProfileCard(
+                    adminEmail = state.adminEmail,
+                    adminRole = state.adminRole,
+                    activeMerchantName = state.impersonatedMerchantName,
+                    activeMerchantSlug = state.impersonatedMerchantSlug,
+                    accessMode = state.activeMonitorAccessMode,
+                    canUseSupportMode = state.canUseSupportMode,
+                    onAccessModeChange = onAccessModeChange,
+                    onSwitchMerchantClick = onSwitchMerchantClick,
+                    onExitClick = { showExitMonitorDialog = true }
+                )
+            }
+
             // 1. Language Toggle & Theme Card
             Card(
                 modifier = Modifier
@@ -282,7 +302,8 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Home Screen Widget Card
+            // 2. Home Screen Widget Card (hidden in Monitor Mode)
+            if (!state.isMonitorMode) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -389,9 +410,10 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
 
-            // 3. System Health & Setup Guide Shortcut Card
-            if (state.isLoggedIn) {
+            // 3. System Health & Setup Guide Shortcut Card (hidden in Monitor Mode)
+            if (state.isLoggedIn && !state.isMonitorMode) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -710,8 +732,8 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Business Account Card
-            if (state.isLoggedIn || state.userEmail.isNotBlank() || state.storeName.isNotBlank() || state.merchantId.isNotBlank()) {
+            // 5. Business Account Card (hidden in Monitor Mode; MonitorProfileCard is shown above)
+            if (!state.isMonitorMode && (state.isLoggedIn || state.userEmail.isNotBlank() || state.storeName.isNotBlank() || state.merchantId.isNotBlank())) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -771,7 +793,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 46.dp),
                             shape = fieldShape,
-                            border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, OrbitSemanticColors.statusRed.copy(alpha = 0.45f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = redFg)
                         ) {
                             Icon(
@@ -805,6 +827,59 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showExitMonitorDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitMonitorDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.monitor_profile_exit_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.monitor_profile_exit_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        showExitMonitorDialog = false
+                        onLogoutClick()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = fieldShape,
+                    border = BorderStroke(1.dp, OrbitSemanticColors.statusRed.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = OrbitSemanticColors.statusRed
+                    )
+                ) {
+                    Text(
+                        text = stringResource(R.string.monitor_profile_exit_confirm),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showExitMonitorDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.common_cancel),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        )
     }
 }
 

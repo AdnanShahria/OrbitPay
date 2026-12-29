@@ -1,14 +1,18 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { eq } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
 import type { AppContextEnv } from '../../shared/types';
-import { base64UrlDecode } from '../../shared/crypto';
-import { ForbiddenError } from '../../shared/errors';
+import { generateSecureToken } from '../../shared/crypto';
+import { ForbiddenError, UnauthorizedError } from '../../shared/errors';
+import { ensureRuntimeSchema } from '../../db/bootstrap';
 import {
   authenticateAdminJwt,
+  authenticateMonitorJwt,
   authMasterAdminMiddleware,
   authMerchantOrDeviceMiddleware,
   authenticateJwtSession,
+  peekJwtTyp,
+  requireAdminWriteMiddleware,
 } from '../../shared/middleware';
 import {
   ADMIN_PUSH_HUB_ROOM_ID,
@@ -17,24 +21,138 @@ import {
   type RealtimeEvent,
 } from './realtime.service';
 import { ingestDeviceSmsBatch } from '../device/device.service';
-import { merchants } from '../../db/schema';
+import { merchants, routerKvStore } from '../../db/schema';
 
 const router = new Hono<AppContextEnv>();
+const REALTIME_TICKET_TTL_SECONDS = 30;
+const REALTIME_TICKET_PREFIX = 'rt_ticket:';
+
+interface RealtimeTicketPayload {
+  merchantId?: string;
+  adminUserId?: string;
+  adminEmail?: string;
+  adminRole?: string;
+  sessionId?: string;
+  authType?: AppContextEnv['Variables']['authType'];
+  isAdminStream: boolean;
+  impersonation?: {
+    sessionId: string;
+    parentAdminSessionId: string;
+    adminUserId: string;
+    adminEmail: string;
+    adminRole: 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'SUPPORT_MONITOR';
+    targetMerchantId: string;
+    accessMode: 'READ_ONLY' | 'SUPPORT';
+    deviceType: 'WEB' | 'ANDROID';
+    expiresAt: string;
+    absoluteExpiresAt: string;
+  };
+  expiresAtMs: number;
+}
+
+async function storeRealtimeTicket(
+  c: Parameters<MiddlewareHandler<AppContextEnv>>[0],
+  ticket: string,
+  payload: RealtimeTicketPayload
+): Promise<void> {
+  const key = `${REALTIME_TICKET_PREFIX}${ticket}`;
+  const serialized = JSON.stringify(payload);
+  if (c.env.KV) {
+    await c.env.KV.put(key, serialized, { expirationTtl: REALTIME_TICKET_TTL_SECONDS });
+    return;
+  }
+  const db = c.get('db');
+  await ensureRuntimeSchema(db);
+  await db.insert(routerKvStore).values({
+    key,
+    valueJson: serialized,
+    expiresAt: new Date(payload.expiresAtMs),
+    updatedAt: new Date(),
+  });
+}
+
+async function consumeRealtimeTicket(
+  c: Parameters<MiddlewareHandler<AppContextEnv>>[0],
+  ticket: string
+): Promise<RealtimeTicketPayload | null> {
+  const key = `${REALTIME_TICKET_PREFIX}${ticket}`;
+  if (c.env.KV) {
+    const raw = await c.env.KV.get(key);
+    if (!raw) return null;
+    await c.env.KV.delete(key);
+    try {
+      const parsed = JSON.parse(raw) as RealtimeTicketPayload;
+      if (!parsed || typeof parsed.expiresAtMs !== 'number' || Date.now() >= parsed.expiresAtMs) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  const db = c.get('db');
+  await ensureRuntimeSchema(db);
+  const now = new Date();
+  const deleted = await db
+    .delete(routerKvStore)
+    .where(and(eq(routerKvStore.key, key), gt(routerKvStore.expiresAt, now)))
+    .returning({ valueJson: routerKvStore.valueJson });
+
+  const raw = deleted[0]?.valueJson;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as RealtimeTicketPayload;
+    if (!parsed || typeof parsed.expiresAtMs !== 'number' || Date.now() >= parsed.expiresAtMs) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Authenticates SSE connections via:
- * - `?adminToken=<admin_jwt>` or `Authorization: Bearer <admin_jwt>` (Master Admin cross-tenant stream)
- * - `?token=<merchant_jwt>` or standard merchant/device headers (strictly tenant-scoped)
+ * Authenticates SSE / WS connections via:
+ * 1. `?ticket=<rt_opaque>` (30s single-use ticket issued by POST /api/v1/realtime/ticket)
+ * 2. `Authorization: Bearer <admin_jwt | monitor_jwt | merchant_jwt>`
+ * 3. Legacy `?adminToken=` / `?token=` (strictly REJECTED for `ORBIT_MONITOR_JWT`)
  */
 const authStreamMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) => {
   const db = c.get('db');
-  const adminToken = c.req.query('adminToken')?.trim();
-  if (adminToken && adminToken.split('.').length === 3) {
-    await authenticateAdminJwt(c, db, adminToken);
+
+  // 1. Preferred single-use ticket query parameter
+  const ticket = c.req.query('ticket')?.trim();
+  if (ticket) {
+    const payload = await consumeRealtimeTicket(c, ticket);
+    if (!payload) {
+      throw new UnauthorizedError('Invalid, expired, or already-used realtime ticket');
+    }
+    if (payload.isAdminStream && payload.adminUserId) {
+      c.set('adminUserId', payload.adminUserId);
+      c.set('adminEmail', payload.adminEmail);
+      c.set('adminRole', payload.adminRole);
+      c.set('adminSessionId', payload.sessionId);
+      c.set('adminAuthMethod', 'jwt');
+    } else if (payload.merchantId) {
+      c.set('merchantId', payload.merchantId);
+      c.set('sessionId', payload.sessionId);
+      c.set('authType', payload.authType);
+      if (payload.impersonation) {
+        c.set('impersonation', {
+          ...payload.impersonation,
+          expiresAt: new Date(payload.impersonation.expiresAt),
+          absoluteExpiresAt: new Date(payload.impersonation.absoluteExpiresAt),
+        });
+      }
+    } else {
+      throw new UnauthorizedError('Invalid realtime ticket scope');
+    }
     await next();
     return;
   }
 
+  // 2. Authorization: Bearer header
   const authHeader = c.req.header('authorization');
   const bearerToken =
     authHeader && authHeader.toLowerCase().startsWith('bearer ')
@@ -42,21 +160,38 @@ const authStreamMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) =
       : undefined;
 
   if (bearerToken && bearerToken.split('.').length === 3) {
-    try {
-      const payloadPart = bearerToken.split('.')[1];
-      const decoded = JSON.parse(base64UrlDecode(payloadPart)) as { typ?: string };
-      if (decoded?.typ === 'ORBIT_ADMIN_JWT') {
-        await authenticateAdminJwt(c, db, bearerToken);
-        await next();
-        return;
-      }
-    } catch {
-      // Fall through to standard merchant/device auth which will reject malformed tokens
+    const typ = peekJwtTyp(bearerToken);
+    if (typ === 'ORBIT_ADMIN_JWT') {
+      await authenticateAdminJwt(c, db, bearerToken);
+      await next();
+      return;
     }
+    if (typ === 'ORBIT_MONITOR_JWT') {
+      await authenticateMonitorJwt(c, db, bearerToken, c.req.header('x-merchant-id')?.trim());
+      await next();
+      return;
+    }
+    await authenticateJwtSession(c, db, bearerToken, c.req.header('x-merchant-id')?.trim());
+    await next();
+    return;
+  }
+
+  // 3. Legacy query token fallback (forbidden for ORBIT_MONITOR_JWT)
+  const adminToken = c.req.query('adminToken')?.trim();
+  if (adminToken && adminToken.split('.').length === 3) {
+    if (peekJwtTyp(adminToken) === 'ORBIT_MONITOR_JWT') {
+      throw new UnauthorizedError('Monitor JWTs cannot be passed via query parameter; use POST /api/v1/realtime/ticket');
+    }
+    await authenticateAdminJwt(c, db, adminToken);
+    await next();
+    return;
   }
 
   const queryToken = c.req.query('token')?.trim();
   if (queryToken && queryToken.split('.').length === 3 && !authHeader) {
+    if (peekJwtTyp(queryToken) === 'ORBIT_MONITOR_JWT') {
+      throw new UnauthorizedError('Monitor JWTs cannot be passed via query parameter; use POST /api/v1/realtime/ticket');
+    }
     await authenticateJwtSession(c, db, queryToken, c.req.header('x-merchant-id')?.trim());
     await next();
     return;
@@ -66,14 +201,78 @@ const authStreamMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) =
 };
 
 /**
+ * POST /api/v1/realtime/ticket
+ * Issues a 30-second single-use opaque ticket for SSE / WebSocket connections.
+ */
+router.post('/ticket', authStreamMiddleware, async (c) => {
+  const authType = c.get('authType');
+  const imp = c.get('impersonation');
+  const isAdminStream = authType !== 'impersonation' && Boolean(c.get('adminUserId'));
+  const merchantId = c.get('merchantId');
+
+  if (!isAdminStream && !merchantId) {
+    throw new UnauthorizedError('Authenticated merchant, monitor, or admin context required');
+  }
+
+  const ticket = `rt_${generateSecureToken(24)}`;
+  const expiresAtMs = Date.now() + REALTIME_TICKET_TTL_SECONDS * 1000;
+
+  const payload: RealtimeTicketPayload = {
+    merchantId: isAdminStream ? undefined : merchantId,
+    adminUserId: isAdminStream ? c.get('adminUserId') : undefined,
+    adminEmail: isAdminStream ? c.get('adminEmail') : undefined,
+    adminRole: isAdminStream ? c.get('adminRole') : undefined,
+    sessionId: isAdminStream ? c.get('adminSessionId') : c.get('sessionId'),
+    authType,
+    isAdminStream,
+    ...(imp
+      ? {
+          impersonation: {
+            sessionId: imp.sessionId,
+            parentAdminSessionId: imp.parentAdminSessionId,
+            adminUserId: imp.adminUserId,
+            adminEmail: imp.adminEmail,
+            adminRole: imp.adminRole,
+            targetMerchantId: imp.targetMerchantId,
+            accessMode: imp.accessMode,
+            deviceType: imp.deviceType,
+            expiresAt: imp.expiresAt.toISOString(),
+            absoluteExpiresAt: imp.absoluteExpiresAt.toISOString(),
+          },
+        }
+      : {}),
+    expiresAtMs,
+  };
+
+  await storeRealtimeTicket(c, ticket, payload);
+
+  return c.json({
+    success: true,
+    data: {
+      ticket,
+      expiresIn: REALTIME_TICKET_TTL_SECONDS,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      scope: isAdminStream ? 'admin' : 'merchant',
+      ...(isAdminStream ? {} : { merchantId }),
+    },
+  });
+});
+
+/**
  * GET /api/v1/realtime/stream
  * Server-Sent Events (SSE) live stream for Master Admin Hub (all tenants)
- * and Merchant Portal / Companion Apps (strictly tenant-isolated).
+ * and Merchant Portal / Monitor Mode (strictly tenant-isolated).
  */
 router.get('/stream', authStreamMiddleware, async (c) => {
   const adminUserId = c.get('adminUserId');
-  const isAdminStream = Boolean(adminUserId);
+  const isAdminStream = c.get('authType') !== 'impersonation' && Boolean(adminUserId);
   const callerMerchantId = c.get('merchantId');
+
+  if (!isAdminStream && !callerMerchantId) {
+    throw new UnauthorizedError('Caller scope missing for realtime stream');
+  }
+
+  const scopedRoomKey = isAdminStream ? ADMIN_PUSH_HUB_ROOM_ID : callerMerchantId!;
 
   return streamSSE(c, async (stream) => {
     await stream.writeSSE({
@@ -98,7 +297,7 @@ router.get('/stream', authStreamMiddleware, async (c) => {
     });
 
     const unsubscribe = realtimeHub.subscribe(async (event: RealtimeEvent) => {
-      // Strictly tenant-isolated for merchants; Admin stream receives all hub events
+      // Strictly tenant-isolated for merchants & Monitor Mode; Admin stream receives hub business events
       if (!isAdminStream && event.merchantId !== callerMerchantId) {
         return;
       }
@@ -111,7 +310,7 @@ router.get('/stream', authStreamMiddleware, async (c) => {
       } catch (err) {
         console.warn('Error pushing SSE event to client:', err);
       }
-    });
+    }, scopedRoomKey);
 
     const pingInterval = setInterval(async () => {
       try {
@@ -135,7 +334,7 @@ router.get('/stream', authStreamMiddleware, async (c) => {
 
 /**
  * GET /api/v1/realtime/ws
- * Upgrades an authenticated Admin or Merchant Portal connection to the
+ * Upgrades an authenticated Admin, Monitor Mode, or Merchant Portal connection to the
  * MerchantPushHub Durable Object WebSocket (`clientType=web`).
  */
 router.get('/ws', authStreamMiddleware, async (c) => {
@@ -143,7 +342,7 @@ router.get('/ws', authStreamMiddleware, async (c) => {
     return c.json({ success: false, error: 'WebSocket upgrade required' }, 426);
   }
 
-  const isAdmin = Boolean(c.get('adminUserId'));
+  const isAdmin = c.get('authType') !== 'impersonation' && Boolean(c.get('adminUserId'));
   const merchantId = c.get('merchantId');
   if (!isAdmin && !merchantId) {
     return c.json({ success: false, error: 'Unauthorized: caller context missing' }, 401);
@@ -157,17 +356,26 @@ router.get('/ws', authStreamMiddleware, async (c) => {
   }
 
   const roomId = isAdmin ? ADMIN_PUSH_HUB_ROOM_ID : merchantId!;
-  return c.env.PUSH_HUB.get(c.env.PUSH_HUB.idFromName(roomId)).fetch(
-    'https://push-hub.internal/connect?clientType=web',
-    { headers: c.req.raw.headers }
-  );
+  const connectUrl = new URL('https://push-hub.internal/connect');
+  connectUrl.searchParams.set('clientType', 'web');
+  const imp = c.get('impersonation');
+  if (imp) {
+    connectUrl.searchParams.set('imp', imp.sessionId);
+    connectUrl.searchParams.set('adminSid', imp.parentAdminSessionId);
+  } else if (isAdmin && c.get('adminSessionId')) {
+    connectUrl.searchParams.set('adminSid', c.get('adminSessionId')!);
+  }
+
+  return c.env.PUSH_HUB.get(c.env.PUSH_HUB.idFromName(roomId)).fetch(connectUrl.toString(), {
+    headers: c.req.raw.headers,
+  });
 });
 
 /**
  * POST /api/v1/realtime/simulate
  * Fail-closed simulation endpoint: disabled in production and gated by Master Admin Key everywhere.
  */
-router.post('/simulate', authMasterAdminMiddleware, async (c) => {
+router.post('/simulate', authMasterAdminMiddleware, requireAdminWriteMiddleware, async (c) => {
   if (c.env.ENVIRONMENT === 'production') {
     throw new ForbiddenError('Simulation endpoint is disabled in production');
   }

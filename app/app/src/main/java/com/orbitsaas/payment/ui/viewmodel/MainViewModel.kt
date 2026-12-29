@@ -22,6 +22,7 @@ import com.orbitsaas.payment.data.remote.DevicePreflightData
 import com.orbitsaas.payment.data.remote.IngestSmsItem
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.MerchantProjectDto
+import com.orbitsaas.payment.data.remote.MonitorMerchantSummaryDto
 import com.orbitsaas.payment.data.remote.OrbitApiClient
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
 import com.orbitsaas.payment.data.remote.PaymentLinkDto
@@ -30,6 +31,8 @@ import com.orbitsaas.payment.data.remote.UpdatePaymentLinkRequest
 import com.orbitsaas.payment.data.remote.UpdateWalletRequest
 import com.orbitsaas.payment.data.remote.WalletRotationDto
 import com.orbitsaas.payment.data.remote.WalletsOverviewSummaryDto
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.orbitsaas.payment.OrbitApplication
 import com.orbitsaas.payment.R
 import com.orbitsaas.payment.interceptors.InboxScanner
@@ -92,7 +95,43 @@ data class DashboardUiState(
     val isLinksLoading: Boolean = false,
     val isLinkMutating: Boolean = false,
     val projects: List<MerchantProjectDto> = emptyList(),
-    val isProjectsLoading: Boolean = false
+    val isProjectsLoading: Boolean = false,
+    val isMonitorMode: Boolean = false,
+    val adminEmail: String = "",
+    val adminRole: String = "",
+    val activeMonitorAccessMode: String = "READ_ONLY",
+    val canUseSupportMode: Boolean = false,
+    val impersonatedMerchantId: String = "",
+    val impersonatedMerchantName: String = "",
+    val impersonatedMerchantSlug: String = "",
+    val monitorMerchants: List<MonitorMerchantSummaryDto> = emptyList(),
+    val isMonitorMerchantsLoading: Boolean = false,
+    val isSwitchingMerchant: Boolean = false,
+    val switchMerchantError: String? = null,
+    val merchantSwitchVersion: Int = 0,
+    val shouldOpenMerchantSwitcher: Boolean = false
+)
+
+private data class MonitorPrefsBundle(
+    val isMonitorMode: Boolean,
+    val adminAccessToken: String,
+    val adminEmail: String,
+    val adminRole: String,
+    val activeMonitorAccessMode: String,
+    val canUseSupportMode: Boolean,
+    val impersonatedMerchantId: String,
+    val impersonatedMerchantName: String,
+    val impersonatedMerchantSlug: String
+)
+
+private data class MonitorUiBundle(
+    val prefs: MonitorPrefsBundle,
+    val merchants: List<MonitorMerchantSummaryDto>,
+    val isLoading: Boolean,
+    val isSwitching: Boolean,
+    val switchError: String?,
+    val switchVersion: Int,
+    val shouldOpenSwitcher: Boolean
 )
 
 private data class DeviceTelemetryBundle(
@@ -193,6 +232,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLinkMutating = MutableStateFlow(false)
     private val _projects = MutableStateFlow<List<MerchantProjectDto>>(emptyList())
     private val _isProjectsLoading = MutableStateFlow(false)
+
+    private val _monitorMerchants = MutableStateFlow<List<MonitorMerchantSummaryDto>>(emptyList())
+    private val _isMonitorMerchantsLoading = MutableStateFlow(false)
+    private val _isSwitchingMerchant = MutableStateFlow(false)
+    private val _switchMerchantError = MutableStateFlow<String?>(null)
+    private val _merchantSwitchVersion = MutableStateFlow(0)
+    private val _shouldOpenMerchantSwitcher = MutableStateFlow(false)
+
+    private val monitorJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    @Volatile
+    private var switchEpoch = 0L
 
     private var lastStatsFetchMs = 0L
     private var lastOrdersFetchMs = 0L
@@ -301,29 +355,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val monitorPrefsBundleFlow = combine(
+        combine(
+            preferences.isMonitorModeFlow,
+            preferences.adminAccessTokenFlow,
+            preferences.adminEmailFlow,
+            preferences.adminRoleFlow
+        ) { isMonitor, adminToken, adminEmail, adminRole ->
+            arrayOf<Any>(isMonitor, adminToken, adminEmail, adminRole)
+        },
+        combine(
+            preferences.activeMonitorAccessModeFlow,
+            preferences.canUseSupportModeFlow,
+            preferences.impersonatedMerchantIdFlow,
+            preferences.impersonatedMerchantNameFlow,
+            preferences.impersonatedMerchantSlugFlow
+        ) { mode, canSupport, impId, impName, impSlug ->
+            arrayOf<Any>(mode, canSupport, impId, impName, impSlug)
+        }
+    ) { left, right ->
+        MonitorPrefsBundle(
+            isMonitorMode = left[0] as Boolean,
+            adminAccessToken = left[1] as String,
+            adminEmail = left[2] as String,
+            adminRole = left[3] as String,
+            activeMonitorAccessMode = right[0] as String,
+            canUseSupportMode = right[1] as Boolean,
+            impersonatedMerchantId = right[2] as String,
+            impersonatedMerchantName = right[3] as String,
+            impersonatedMerchantSlug = right[4] as String
+        )
+    }
+
+    private val monitorUiBundleFlow = combine(
+        monitorPrefsBundleFlow,
+        combine(_monitorMerchants, _isMonitorMerchantsLoading, _isSwitchingMerchant, ::Triple),
+        combine(_switchMerchantError, _merchantSwitchVersion, _shouldOpenMerchantSwitcher, ::Triple)
+    ) { prefsBundle, (merchants, loading, switching), (err, version, shouldOpen) ->
+        MonitorUiBundle(
+            prefs = prefsBundle,
+            merchants = merchants,
+            isLoading = loading,
+            isSwitching = switching,
+            switchError = err,
+            switchVersion = version,
+            shouldOpenSwitcher = shouldOpen
+        )
+    }
+
     // Combined UI State
     val uiState: StateFlow<DashboardUiState> = combine(
         combine(coreBundleFlow, ordersBundleFlow, intentsBundleFlow) { core, orders, intents ->
             Triple(core, orders, intents)
         },
-        combine(authBundleFlow, loginProgressBundleFlow) { auth, loginProg ->
-            auth to loginProg
-        },
+        combine(authBundleFlow, loginProgressBundleFlow, monitorUiBundleFlow, ::Triple),
         recentTransactions,
         statsFlow,
         combine(preflightBundleFlow, deviceTelemetryBundleFlow, merchantModulesBundleFlow, ::Triple)
-    ) { (core, ordersBundle, intentsBundle), (auth, loginProg), transactions, stats, (preflightBundle, telemetry, modules) ->
-        val loggedIn = auth.authToken.isNotBlank() || (auth.merchantId.isNotBlank() && auth.deviceKey.isNotBlank())
+    ) { (core, ordersBundle, intentsBundle), (auth, loginProg, monitor), transactions, stats, (preflightBundle, telemetry, modules) ->
+        val mPrefs = monitor.prefs
+        val loggedIn = if (mPrefs.isMonitorMode) {
+            mPrefs.adminAccessToken.isNotBlank()
+        } else {
+            auth.authToken.isNotBlank() || (auth.merchantId.isNotBlank() && auth.deviceKey.isNotBlank())
+        }
+        val effectiveMerchantId = if (mPrefs.isMonitorMode) mPrefs.impersonatedMerchantId else auth.merchantId
+        val effectiveStoreName = if (mPrefs.isMonitorMode) mPrefs.impersonatedMerchantName else auth.storeName
 
         DashboardUiState(
             isOnline = core.isOnline,
             isSyncing = core.isSyncing,
             isDarkTheme = core.isDarkTheme,
-            totalVerifiedVolume = telemetry.serverTotalVerifiedVolume ?: stats.totalVerifiedVolume,
-            verifiedCount = telemetry.serverVerifiedCount ?: stats.verifiedCount,
-            unclaimedCount = telemetry.serverUnclaimedCount ?: stats.unclaimedCount,
-            pendingUploadCount = stats.pendingCount,
-            transactions = transactions,
+            totalVerifiedVolume = telemetry.serverTotalVerifiedVolume ?: if (mPrefs.isMonitorMode) 0.0 else stats.totalVerifiedVolume,
+            verifiedCount = telemetry.serverVerifiedCount ?: if (mPrefs.isMonitorMode) 0 else stats.verifiedCount,
+            unclaimedCount = telemetry.serverUnclaimedCount ?: if (mPrefs.isMonitorMode) 0 else stats.unclaimedCount,
+            pendingUploadCount = if (mPrefs.isMonitorMode) 0 else stats.pendingCount,
+            transactions = if (mPrefs.isMonitorMode) emptyList() else transactions,
             orders = ordersBundle.orders,
             pendingOrderCount = ordersBundle.pendingOrderCount,
             isOrdersLoading = ordersBundle.isOrdersLoading,
@@ -332,19 +439,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isIntentsLoading = intentsBundle.isIntentsLoading,
             actionInProgressIntentId = intentsBundle.actionInProgressIntentId,
             focusedPaymentIntentId = intentsBundle.focusedPaymentIntentId,
-            merchantId = auth.merchantId,
+            merchantId = effectiveMerchantId,
             serverUrl = loginProg.serverUrl,
-            deviceKey = auth.deviceKey,
+            deviceKey = if (mPrefs.isMonitorMode) "" else auth.deviceKey,
             isLoggedIn = loggedIn,
-            storeName = auth.storeName,
-            userEmail = auth.userEmail,
+            storeName = effectiveStoreName,
+            userEmail = if (mPrefs.isMonitorMode) mPrefs.adminEmail else auth.userEmail,
             isLoggingIn = loginProg.isLoggingIn,
             loginError = loginProg.loginError,
             isForegroundEnabled = loginProg.isForegroundEnabled,
             isOnboardingCompleted = preferences.isOnboardingCompleted,
             feedbackMessage = core.feedbackMessage,
-            preflightState = preflightBundle.first,
-            isCheckingPreflight = preflightBundle.second,
+            preflightState = if (mPrefs.isMonitorMode) null else preflightBundle.first,
+            isCheckingPreflight = if (mPrefs.isMonitorMode) false else preflightBundle.second,
             onlineDeviceCount = telemetry.onlineDeviceCount,
             totalDeviceCount = telemetry.totalDeviceCount,
             connectedDevices = telemetry.connectedDevices,
@@ -356,33 +463,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLinksLoading = modules.isLinksLoading,
             isLinkMutating = modules.isLinkMutating,
             projects = modules.projects,
-            isProjectsLoading = modules.isProjectsLoading
+            isProjectsLoading = modules.isProjectsLoading,
+            isMonitorMode = mPrefs.isMonitorMode,
+            adminEmail = mPrefs.adminEmail,
+            adminRole = mPrefs.adminRole,
+            activeMonitorAccessMode = mPrefs.activeMonitorAccessMode,
+            canUseSupportMode = mPrefs.canUseSupportMode,
+            impersonatedMerchantId = mPrefs.impersonatedMerchantId,
+            impersonatedMerchantName = mPrefs.impersonatedMerchantName,
+            impersonatedMerchantSlug = mPrefs.impersonatedMerchantSlug,
+            monitorMerchants = monitor.merchants,
+            isMonitorMerchantsLoading = monitor.isLoading,
+            isSwitchingMerchant = monitor.isSwitching,
+            switchMerchantError = monitor.switchError,
+            merchantSwitchVersion = monitor.switchVersion,
+            shouldOpenMerchantSwitcher = monitor.shouldOpenSwitcher
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         DashboardUiState(
             isDarkTheme = preferences.isDarkTheme,
-            merchantId = preferences.merchantId,
+            merchantId = if (preferences.isMonitorMode) preferences.impersonatedMerchantId else preferences.merchantId,
             serverUrl = preferences.serverUrl,
-            deviceKey = preferences.deviceKey,
-            isLoggedIn = preferences.isLoggedIn(),
-            storeName = preferences.storeName,
-            userEmail = preferences.userEmail,
+            deviceKey = if (preferences.isMonitorMode) "" else preferences.deviceKey,
+            isLoggedIn = if (preferences.isMonitorMode) preferences.adminAccessToken.isNotBlank() else preferences.isLoggedIn(),
+            storeName = if (preferences.isMonitorMode) preferences.impersonatedMerchantName else preferences.storeName,
+            userEmail = if (preferences.isMonitorMode) preferences.adminEmail else preferences.userEmail,
             isForegroundEnabled = preferences.isForegroundServiceEnabled,
-            isOnboardingCompleted = preferences.isOnboardingCompleted
+            isOnboardingCompleted = preferences.isOnboardingCompleted,
+            isMonitorMode = preferences.isMonitorMode,
+            adminEmail = preferences.adminEmail,
+            adminRole = preferences.adminRole,
+            activeMonitorAccessMode = preferences.activeMonitorAccessMode,
+            canUseSupportMode = preferences.canUseSupportMode,
+            impersonatedMerchantId = preferences.impersonatedMerchantId,
+            impersonatedMerchantName = preferences.impersonatedMerchantName,
+            impersonatedMerchantSlug = preferences.impersonatedMerchantSlug
         )
     )
 
     init {
+        apiClient.onImpersonationExpired = {
+            viewModelScope.launch(Dispatchers.Main) {
+                handleImpersonationExpired()
+            }
+        }
         registerNetworkCallback()
-        refreshStatsFromServer()
-        refreshOrders()
-        refreshPaymentIntents()
-        refreshPaymentLinks()
-        refreshProjects()
-        refreshWalletsOverview()
-        refreshPreflight()
+        if (preferences.isMonitorMode) {
+            loadCachedMonitorMerchants()
+            refreshMonitorMerchants(force = true)
+            if (preferences.impersonatedMerchantId.isNotBlank() && preferences.authToken.isNotBlank()) {
+                refreshStatsFromServer()
+                refreshOrders()
+                refreshPaymentIntents()
+                refreshPaymentLinks()
+                refreshProjects()
+                refreshWalletsOverview()
+            } else if (preferences.adminAccessToken.isNotBlank()) {
+                _shouldOpenMerchantSwitcher.value = true
+            }
+        } else {
+            refreshStatsFromServer()
+            refreshOrders()
+            refreshPaymentIntents()
+            refreshPaymentLinks()
+            refreshProjects()
+            refreshWalletsOverview()
+            refreshPreflight()
+        }
         observePushRefreshEvents()
     }
 
@@ -521,19 +670,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Signs out from ORBIT Hub, clears local session tokens immediately, stops foreground sync,
      * and revokes the server-side session & paired device key in the background.
      */
-    fun logoutMerchant(onComplete: () -> Unit = {}) {
-        val tokenToRevoke = preferences.authToken
-        val deviceKeyToRevoke = preferences.deviceKey
+    private fun loadCachedMonitorMerchants() {
+        val raw = preferences.cachedMonitorProjectsJson
+        if (raw.isBlank()) return
+        runCatching {
+            val decoded = monitorJson.decodeFromString<List<MonitorMerchantSummaryDto>>(raw)
+            _monitorMerchants.value = sortMonitorMerchants(decoded)
+        }
+    }
 
-        preferences.clearAuthSession()
-        PersistentOrderAlertManager.acknowledgeAll(getApplication())
-        SilentWatchdogScheduler.cancel(getApplication())
-        ForegroundPushManager.disconnect()
-        StickyForegroundService.stopService(getApplication())
-        WorkManager.getInstance(getApplication()).cancelAllWork()
+    private fun sortMonitorMerchants(items: List<MonitorMerchantSummaryDto>): List<MonitorMerchantSummaryDto> {
+        return items.sortedWith(
+            compareByDescending<MonitorMerchantSummaryDto> { it.stuckCount }
+                .thenByDescending { it.isOnline }
+                .thenBy { it.storeName.lowercase() }
+        )
+    }
+
+    private fun clearMerchantInMemoryState() {
         _orders.value = emptyList()
         _pendingOrderCount.value = 0
+        _isOrdersLoading.value = false
+        _actionInProgressOrderId.value = null
         _paymentIntents.value = emptyList()
+        _isIntentsLoading.value = false
+        _actionInProgressIntentId.value = null
         _focusedPaymentIntentId.value = null
         _preflightState.value = null
         _isCheckingPreflight.value = false
@@ -545,11 +706,303 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _serverVerifiedCount.value = null
         _serverUnclaimedCount.value = null
         _walletSummary.value = WalletsOverviewSummaryDto()
+        _isWalletsLoading.value = false
+        _isWalletMutating.value = false
         _paymentLinks.value = emptyList()
+        _isLinksLoading.value = false
+        _isLinkMutating.value = false
         _projects.value = emptyList()
+        _isProjectsLoading.value = false
+        lastStatsFetchMs = 0L
+        lastOrdersFetchMs = 0L
+        lastIntentsFetchMs = 0L
+        lastLinksFetchMs = 0L
+        lastProjectsFetchMs = 0L
+        lastWalletsFetchMs = 0L
+        lastPreflightFetchMs = 0L
+        isStatsRefreshing = false
+        PendingPaymentsWidgetProvider.saveAndRefresh(getApplication(), emptyList(), "")
+    }
+
+    private fun canMutateCurrentMerchant(): Boolean {
+        return !preferences.isMonitorMode ||
+            preferences.activeMonitorAccessMode.equals("SUPPORT", ignoreCase = true)
+    }
+
+    /**
+     * Authenticates a Support/Monitor operator via /api/v1/admin/auth/login without registering
+     * this phone as an SMS listener device.
+     */
+    fun loginMonitorAdmin(
+        serverUrl: String,
+        email: String,
+        password: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isLoggingIn.value) return
+        val appCtx = getApplication<Application>()
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isBlank() || password.isBlank()) {
+            _loginError.value = LocaleHelper.string(appCtx, R.string.monitor_login_empty_error)
+            return
+        }
+
+        val sanitizedUrl = PreferencesManager.normalizeServerUrl(serverUrl)
+        preferences.serverUrl = sanitizedUrl
+
+        viewModelScope.launch {
+            _isLoggingIn.value = true
+            _loginError.value = null
+
+            val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android Device" }
+            val result = withContext(Dispatchers.IO) {
+                apiClient.adminLogin(sanitizedUrl, trimmedEmail, password, deviceName)
+            }
+
+            result.onSuccess { data ->
+                switchEpoch++
+                PersistentOrderAlertManager.acknowledgeAll(appCtx)
+                SilentWatchdogScheduler.cancel(appCtx)
+                ForegroundPushManager.disconnect()
+                StickyForegroundService.stopService(appCtx)
+                WorkManager.getInstance(appCtx).cancelAllWork()
+
+                preferences.clearAuthSession()
+                preferences.deviceKey = ""
+                preferences.clearImpersonationOnly()
+
+                preferences.adminAccessToken = data.accessToken
+                preferences.adminSessionId = data.session?.id.orEmpty()
+                preferences.adminEmail = data.admin?.email?.ifBlank { trimmedEmail } ?: trimmedEmail
+                preferences.adminRole = data.admin?.role?.ifBlank {
+                    data.session?.role.orEmpty()
+                }.orEmpty()
+                preferences.canUseSupportMode = data.canUseSupportMode
+                preferences.activeMonitorAccessMode = "READ_ONLY"
+                preferences.isMonitorMode = true
+
+                clearMerchantInMemoryState()
+                _switchMerchantError.value = null
+                _isLoggingIn.value = false
+
+                _isMonitorMerchantsLoading.value = true
+                val projectsResult = withContext(Dispatchers.IO) {
+                    apiClient.fetchMonitorProjects()
+                }
+                _isMonitorMerchantsLoading.value = false
+
+                projectsResult.onSuccess { list ->
+                    val sorted = sortMonitorMerchants(list)
+                    _monitorMerchants.value = sorted
+                    runCatching {
+                        preferences.cachedMonitorProjectsJson = monitorJson.encodeToString(sorted)
+                    }
+                    val lastId = preferences.lastMonitorMerchantId
+                    if (lastId.isNotBlank() && sorted.any { it.id == lastId }) {
+                        switchMonitorMerchant(lastId, "READ_ONLY")
+                    } else {
+                        _shouldOpenMerchantSwitcher.value = true
+                    }
+                }.onFailure { err ->
+                    _switchMerchantError.value = err.message
+                    _shouldOpenMerchantSwitcher.value = true
+                }
+
+                onSuccess()
+            }.onFailure { err ->
+                _isLoggingIn.value = false
+                _loginError.value = err.message ?: "Unable to sign in. Please verify your credentials."
+            }
+        }
+    }
+
+    fun refreshMonitorMerchants(force: Boolean = true) {
+        if (!preferences.isMonitorMode || preferences.adminAccessToken.isBlank()) return
+        if (!force && _isMonitorMerchantsLoading.value) return
+        viewModelScope.launch {
+            _isMonitorMerchantsLoading.value = true
+            _switchMerchantError.value = null
+            val result = withContext(Dispatchers.IO) {
+                apiClient.fetchMonitorProjects()
+            }
+            result.onSuccess { list ->
+                val sorted = sortMonitorMerchants(list)
+                _monitorMerchants.value = sorted
+                runCatching {
+                    preferences.cachedMonitorProjectsJson = monitorJson.encodeToString(sorted)
+                }
+            }.onFailure { err ->
+                _switchMerchantError.value = err.message
+            }
+            _isMonitorMerchantsLoading.value = false
+        }
+    }
+
+    /**
+     * Atomically switches Monitor Mode to the target merchant.
+     * Calls impersonateMerchant FIRST; on failure keeps the previous merchant completely intact.
+     */
+    fun switchMonitorMerchant(
+        targetMerchantId: String,
+        accessMode: String = "READ_ONLY",
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        if (!preferences.isMonitorMode || _isSwitchingMerchant.value) return
+        val normalizedMode = if (
+            accessMode.equals("SUPPORT", ignoreCase = true) && preferences.canUseSupportMode
+        ) {
+            "SUPPORT"
+        } else {
+            "READ_ONLY"
+        }
+
+        viewModelScope.launch {
+            val appCtx = getApplication<Application>()
+            _isSwitchingMerchant.value = true
+            _switchMerchantError.value = null
+
+            val result = withContext(Dispatchers.IO) {
+                apiClient.impersonateMerchant(targetMerchantId, normalizedMode)
+            }
+
+            result.onSuccess { data ->
+                switchEpoch++
+                ForegroundPushManager.disconnect()
+                StickyForegroundService.stopService(appCtx)
+                PersistentOrderAlertManager.acknowledgeAll(appCtx)
+                SilentWatchdogScheduler.cancel(appCtx)
+
+                preferences.impersonationSessionId = data.impersonationSessionId
+                preferences.impersonatedMerchantId = data.merchant.id
+                preferences.impersonatedMerchantName = data.merchant.storeName
+                preferences.impersonatedMerchantSlug = data.merchant.slug
+                preferences.lastMonitorMerchantId = data.merchant.id
+                preferences.activeMonitorAccessMode = data.accessMode
+                preferences.authToken = data.impersonationToken
+                preferences.merchantId = data.merchant.id
+                preferences.storeName = data.merchant.storeName
+                preferences.deviceKey = ""
+
+                clearMerchantInMemoryState()
+                _shouldOpenMerchantSwitcher.value = false
+                _switchMerchantError.value = null
+                _isSwitchingMerchant.value = false
+                _merchantSwitchVersion.value = _merchantSwitchVersion.value + 1
+
+                val modeLabel = if (data.accessMode.equals("SUPPORT", ignoreCase = true)) {
+                    LocaleHelper.string(appCtx, R.string.monitor_mode_support)
+                } else {
+                    LocaleHelper.string(appCtx, R.string.monitor_mode_read_only)
+                }
+                _feedbackMessage.value = LocaleHelper.string(
+                    appCtx,
+                    R.string.monitor_switched_feedback,
+                    data.merchant.storeName,
+                    modeLabel
+                )
+
+                ForegroundPushManager.onAppForegrounded(appCtx)
+                refreshStatsFromServer(force = true)
+                refreshOrders(force = true)
+                refreshPaymentIntents(force = true)
+                refreshPaymentLinks(force = true)
+                refreshProjects(force = true)
+                refreshWalletsOverview(force = true)
+                onResult(true)
+            }.onFailure { err ->
+                _isSwitchingMerchant.value = false
+                _switchMerchantError.value = err.message ?: "Unable to switch merchant."
+                onResult(false)
+            }
+        }
+    }
+
+    fun setMonitorAccessMode(targetMode: String) {
+        if (!preferences.isMonitorMode || !preferences.canUseSupportMode) return
+        val normalized = if (targetMode.equals("SUPPORT", ignoreCase = true)) "SUPPORT" else "READ_ONLY"
+        if (normalized.equals(preferences.activeMonitorAccessMode, ignoreCase = true)) return
+        val currentId = preferences.impersonatedMerchantId
+        if (currentId.isBlank()) {
+            preferences.activeMonitorAccessMode = normalized
+        } else {
+            switchMonitorMerchant(currentId, normalized)
+        }
+    }
+
+    fun consumeShouldOpenMerchantSwitcher() {
+        _shouldOpenMerchantSwitcher.value = false
+    }
+
+    fun clearSwitchMerchantError() {
+        _switchMerchantError.value = null
+    }
+
+    fun logoutMonitorAdmin(onComplete: () -> Unit = {}) {
+        val impSessionId = preferences.impersonationSessionId.ifBlank { null }
+        val impMerchantId = preferences.impersonatedMerchantId.ifBlank { null }
+        val hasAdminToken = preferences.adminAccessToken.isNotBlank()
+        val appCtx = getApplication<Application>()
+
+        switchEpoch++
+        PersistentOrderAlertManager.acknowledgeAll(appCtx)
+        SilentWatchdogScheduler.cancel(appCtx)
+        ForegroundPushManager.disconnect()
+        StickyForegroundService.stopService(appCtx)
+        WorkManager.getInstance(appCtx).cancelAllWork()
+
+        preferences.clearMonitorSession()
+        preferences.clearAuthSession()
+        _monitorMerchants.value = emptyList()
+        _isMonitorMerchantsLoading.value = false
+        _isSwitchingMerchant.value = false
+        _switchMerchantError.value = null
+        _shouldOpenMerchantSwitcher.value = false
+        _loginError.value = null
+        clearMerchantInMemoryState()
+        _merchantSwitchVersion.value = _merchantSwitchVersion.value + 1
+        _feedbackMessage.value = LocaleHelper.string(appCtx, R.string.feedback_signed_out)
+        onComplete()
+
+        if (hasAdminToken) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (impSessionId != null || impMerchantId != null) {
+                    runCatching { apiClient.exitImpersonation(impSessionId, impMerchantId) }
+                }
+                runCatching { apiClient.adminLogout() }
+            }
+        }
+    }
+
+    private fun handleImpersonationExpired() {
+        if (!preferences.isMonitorMode) return
+        val appCtx = getApplication<Application>()
+        switchEpoch++
+        ForegroundPushManager.disconnect()
+        preferences.clearImpersonationOnly()
+        clearMerchantInMemoryState()
+        _merchantSwitchVersion.value = _merchantSwitchVersion.value + 1
+        _switchMerchantError.value = LocaleHelper.string(appCtx, R.string.monitor_session_expired_reselect)
+        _shouldOpenMerchantSwitcher.value = true
+    }
+
+    fun logoutMerchant(onComplete: () -> Unit = {}) {
+        if (preferences.isMonitorMode) {
+            logoutMonitorAdmin(onComplete)
+            return
+        }
+        val tokenToRevoke = preferences.authToken
+        val deviceKeyToRevoke = preferences.deviceKey
+
+        switchEpoch++
+        preferences.clearAuthSession()
+        PersistentOrderAlertManager.acknowledgeAll(getApplication())
+        SilentWatchdogScheduler.cancel(getApplication())
+        ForegroundPushManager.disconnect()
+        StickyForegroundService.stopService(getApplication())
+        WorkManager.getInstance(getApplication()).cancelAllWork()
+        clearMerchantInMemoryState()
         _loginError.value = null
         _feedbackMessage.value = LocaleHelper.string(getApplication(), R.string.feedback_signed_out)
-        PendingPaymentsWidgetProvider.saveAndRefresh(getApplication(), emptyList(), "")
         onComplete()
 
         if (tokenToRevoke.isNotBlank()) {
@@ -560,30 +1013,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleUnauthorized(message: String?) {
+        if (preferences.isMonitorMode) {
+            handleImpersonationExpired()
+            return
+        }
         if (!preferences.isLoggedIn()) return
+        switchEpoch++
         preferences.clearAuthSession()
         PersistentOrderAlertManager.acknowledgeAll(getApplication())
         SilentWatchdogScheduler.cancel(getApplication())
         ForegroundPushManager.disconnect()
         StickyForegroundService.stopService(getApplication())
         WorkManager.getInstance(getApplication()).cancelAllWork()
-        _orders.value = emptyList()
-        _pendingOrderCount.value = 0
-        _paymentIntents.value = emptyList()
-        _focusedPaymentIntentId.value = null
-        _preflightState.value = null
-        _isCheckingPreflight.value = false
-        _onlineDeviceCount.value = 0
-        _totalDeviceCount.value = 0
-        _connectedDevices.value = emptyList()
-        _wallets.value = emptyList()
-        _serverTotalVerifiedVolume.value = null
-        _serverVerifiedCount.value = null
-        _serverUnclaimedCount.value = null
-        _walletSummary.value = WalletsOverviewSummaryDto()
-        _paymentLinks.value = emptyList()
-        _projects.value = emptyList()
-        PendingPaymentsWidgetProvider.saveAndRefresh(getApplication(), emptyList(), "")
+        clearMerchantInMemoryState()
         _loginError.value = message?.takeIf { it.isNotBlank() }
             ?: "Session expired or revoked. Please sign in again."
     }
@@ -603,22 +1045,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun refreshPaymentIntents(statusFilter: String? = null, force: Boolean = true) {
         if (!preferences.isLoggedIn() || _isIntentsLoading.value) return
+        if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && statusFilter == null && now - lastIntentsFetchMs < REFRESH_COOLDOWN_MS) return
         lastIntentsFetchMs = now
+        val epoch = switchEpoch
 
         viewModelScope.launch {
             _isIntentsLoading.value = true
             val result = withContext(Dispatchers.IO) {
                 apiClient.listPaymentIntents(status = statusFilter, limit = 50)
             }
+            if (epoch != switchEpoch) {
+                _isIntentsLoading.value = false
+                return@launch
+            }
             result.onSuccess { data ->
                 _paymentIntents.value = data.items
-                PendingPaymentsWidgetProvider.saveAndRefresh(
-                    getApplication(),
-                    data.items,
-                    preferences.storeName
-                )
+                if (!preferences.isMonitorMode) {
+                    PendingPaymentsWidgetProvider.saveAndRefresh(
+                        getApplication(),
+                        data.items,
+                        preferences.storeName
+                    )
+                }
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)
@@ -640,6 +1090,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reason: String? = null,
         isCorrection: Boolean = false
     ) {
+        if (!canMutateCurrentMerchant()) return
         if (_actionInProgressIntentId.value != null) return
 
         viewModelScope.launch {
@@ -717,6 +1168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         actionLabel: String,
         note: String? = null
     ) {
+        if (!canMutateCurrentMerchant()) return
         if (_actionInProgressIntentId.value != null) return
 
         viewModelScope.launch {
@@ -769,14 +1221,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun refreshOrders(statusFilter: String? = null, force: Boolean = true) {
         if (!preferences.isLoggedIn() || _isOrdersLoading.value) return
+        if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && statusFilter == null && now - lastOrdersFetchMs < REFRESH_COOLDOWN_MS) return
         lastOrdersFetchMs = now
+        val epoch = switchEpoch
 
         viewModelScope.launch {
             _isOrdersLoading.value = true
             val result = withContext(Dispatchers.IO) {
                 apiClient.fetchOrders(statusFilter)
+            }
+            if (epoch != switchEpoch) {
+                _isOrdersLoading.value = false
+                return@launch
             }
             result.onSuccess { data ->
                 _orders.value = data.items
@@ -796,6 +1254,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Executes a 1-tap bi-directional order status action (CONFIRM, READY_TO_SHIP, SHIP, MARK_PAID, CANCEL).
      */
     fun performOrderAction(externalOrderId: String, action: String, note: String? = null) {
+        if (!canMutateCurrentMerchant()) return
         if (_actionInProgressOrderId.value != null) return
 
         viewModelScope.launch {
@@ -858,6 +1317,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun syncNow() {
         if (_isSyncing.value) return
+        if (preferences.isMonitorMode) {
+            refreshMonitorMerchants(force = true)
+            if (preferences.impersonatedMerchantId.isNotBlank()) {
+                refreshStatsFromServer(force = true)
+                refreshOrders(force = true)
+                refreshPaymentIntents(force = true)
+                refreshPaymentLinks(force = true)
+                refreshProjects(force = true)
+                refreshWalletsOverview(force = true)
+            }
+            return
+        }
 
         viewModelScope.launch {
             val appCtx = getApplication<Application>()
@@ -971,17 +1442,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshStatsFromServer(force: Boolean = true) {
         if (!preferences.isLoggedIn() || isStatsRefreshing) return
+        if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastStatsFetchMs < REFRESH_COOLDOWN_MS) return
         lastStatsFetchMs = now
         isStatsRefreshing = true
+        val epoch = switchEpoch
 
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 apiClient.fetchStats()
             }
+            if (epoch != switchEpoch) {
+                isStatsRefreshing = false
+                return@launch
+            }
             result.onSuccess { stats ->
-                if (stats.storeName.isNotBlank() && preferences.storeName.isBlank()) {
+                if (!preferences.isMonitorMode && stats.storeName.isNotBlank() && preferences.storeName.isBlank()) {
                     preferences.storeName = stats.storeName
                 }
                 _onlineDeviceCount.value = stats.onlineDeviceCount
@@ -1040,6 +1517,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Checks device readiness & number profile match against ORBIT Hub.
      */
     fun refreshPreflight(force: Boolean = true) {
+        if (preferences.isMonitorMode) return
         if (!preferences.isLoggedIn() || _isCheckingPreflight.value) return
         val now = System.currentTimeMillis()
         if (!force && now - lastPreflightFetchMs < REFRESH_COOLDOWN_MS) return
@@ -1104,14 +1582,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshProjects(force: Boolean = true) {
         if (!preferences.isLoggedIn() || _isProjectsLoading.value) return
+        if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastProjectsFetchMs < REFRESH_COOLDOWN_MS) return
         lastProjectsFetchMs = now
+        val epoch = switchEpoch
 
         viewModelScope.launch {
             _isProjectsLoading.value = true
             val result = withContext(Dispatchers.IO) {
                 apiClient.fetchProjects()
+            }
+            if (epoch != switchEpoch) {
+                _isProjectsLoading.value = false
+                return@launch
             }
             result.onSuccess { items ->
                 _projects.value = items
@@ -1128,14 +1612,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPaymentLinks(force: Boolean = true) {
         if (!preferences.isLoggedIn() || _isLinksLoading.value) return
+        if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastLinksFetchMs < REFRESH_COOLDOWN_MS) return
         lastLinksFetchMs = now
+        val epoch = switchEpoch
 
         viewModelScope.launch {
             _isLinksLoading.value = true
             val result = withContext(Dispatchers.IO) {
                 apiClient.listPaymentLinks()
+            }
+            if (epoch != switchEpoch) {
+                _isLinksLoading.value = false
+                return@launch
             }
             result.onSuccess { items ->
                 _paymentLinks.value = items
@@ -1165,6 +1655,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         returnUrl: String? = null,
         onDone: (Boolean) -> Unit = {}
     ) {
+        if (!canMutateCurrentMerchant()) {
+            onDone(false)
+            return
+        }
         if (_isLinkMutating.value) return
         viewModelScope.launch {
             _isLinkMutating.value = true
@@ -1218,6 +1712,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         returnUrl: String?,
         onDone: (Boolean) -> Unit = {}
     ) {
+        if (!canMutateCurrentMerchant()) {
+            onDone(false)
+            return
+        }
         if (_isLinkMutating.value) return
         viewModelScope.launch {
             _isLinkMutating.value = true
@@ -1257,6 +1755,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePaymentLinkActive(linkId: String, isActive: Boolean) {
+        if (!canMutateCurrentMerchant()) return
         if (_isLinkMutating.value) return
         viewModelScope.launch {
             _isLinkMutating.value = true
@@ -1277,6 +1776,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deletePaymentLink(linkId: String) {
+        if (!canMutateCurrentMerchant()) return
         if (_isLinkMutating.value) return
         viewModelScope.launch {
             _isLinkMutating.value = true
@@ -1299,14 +1799,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshWalletsOverview(force: Boolean = true) {
         if (!preferences.isLoggedIn() || _isWalletsLoading.value) return
+        if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastWalletsFetchMs < REFRESH_COOLDOWN_MS) return
         lastWalletsFetchMs = now
+        val epoch = switchEpoch
 
         viewModelScope.launch {
             _isWalletsLoading.value = true
             val result = withContext(Dispatchers.IO) {
                 apiClient.fetchWalletsOverview()
+            }
+            if (epoch != switchEpoch) {
+                _isWalletsLoading.value = false
+                return@launch
             }
             result.onSuccess { overview ->
                 _wallets.value = overview.wallets
@@ -1334,6 +1840,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isPrimary: Boolean,
         onDone: (Boolean) -> Unit = {}
     ) {
+        if (!canMutateCurrentMerchant()) {
+            onDone(false)
+            return
+        }
         if (_isWalletMutating.value) return
         viewModelScope.launch {
             _isWalletMutating.value = true
@@ -1374,6 +1884,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isPrimary: Boolean,
         onDone: (Boolean) -> Unit = {}
     ) {
+        if (!canMutateCurrentMerchant()) {
+            onDone(false)
+            return
+        }
         if (_isWalletMutating.value) return
         viewModelScope.launch {
             _isWalletMutating.value = true
@@ -1406,6 +1920,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleWalletActive(walletId: String, isActive: Boolean) {
+        if (!canMutateCurrentMerchant()) return
         if (_isWalletMutating.value) return
         viewModelScope.launch {
             _isWalletMutating.value = true
@@ -1427,6 +1942,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPrimaryWallet(walletId: String) {
+        if (!canMutateCurrentMerchant()) return
         if (_isWalletMutating.value) return
         viewModelScope.launch {
             _isWalletMutating.value = true
@@ -1449,6 +1965,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteWallet(walletId: String) {
+        if (!canMutateCurrentMerchant()) return
         if (_isWalletMutating.value) return
         viewModelScope.launch {
             _isWalletMutating.value = true

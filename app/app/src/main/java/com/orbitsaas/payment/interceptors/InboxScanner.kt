@@ -41,8 +41,8 @@ object InboxScanner {
         }
 
         val prefs = PreferencesManager(context)
-        if (!prefs.isLoggedIn()) {
-            Log.d(TAG, "User not logged in; skipping inbox scan.")
+        if (!prefs.isSmsCaptureAllowed()) {
+            Log.d(TAG, "SMS capture disabled (signed out, unconfigured, or monitor mode); skipping inbox scan.")
             return@withContext ScanResult(0, 0, 0)
         }
 

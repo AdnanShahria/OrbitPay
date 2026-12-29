@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, like, or, sql, type SQL } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { AppDb } from '../../db/client';
 import {
+  adminAuditLogs,
   consumedTrxIds,
   paymentIntents,
   smsLedger,
@@ -9,6 +10,7 @@ import {
   type MerchantRecord,
   type SmsLedgerRecord,
 } from '../../db/schema';
+import { generateSecureToken } from '../../shared/crypto';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors';
 import { safeWaitUntil } from '../../shared/middleware';
 import type { AppContextEnv, Env } from '../../shared/types';
@@ -165,8 +167,29 @@ export async function manualMatchTransaction(
     throw new ConflictError('Transaction was already claimed concurrently');
   }
 
+  const impersonation = ctx?.get('impersonation');
   const resolutionSource =
-    ctx?.get('authType') === 'device' ? 'ORBIT_ANDROID' : 'ORBIT_DASHBOARD';
+    impersonation
+      ? impersonation.deviceType === 'ANDROID'
+        ? 'ORBIT_ANDROID'
+        : 'ORBIT_DASHBOARD'
+      : ctx?.get('authType') === 'device'
+        ? 'ORBIT_ANDROID'
+        : 'ORBIT_DASHBOARD';
+
+  const resolvedByJson = impersonation
+    ? JSON.stringify({
+        id: impersonation.adminUserId,
+        email: impersonation.adminEmail,
+        role: impersonation.adminRole,
+        sessionId: impersonation.parentAdminSessionId,
+        impersonationSessionId: impersonation.sessionId,
+        accessMode: impersonation.accessMode,
+        deviceType: impersonation.deviceType,
+        impersonated: true,
+        source: resolutionSource,
+      })
+    : null;
 
   try {
     await db.insert(consumedTrxIds).values({
@@ -205,6 +228,7 @@ export async function manualMatchTransaction(
         smsLedgerId: row.id,
         smsReconciliationState: 'RECONCILED',
         resolutionSource,
+        ...(resolvedByJson ? { resolvedByJson } : {}),
         stateVersion: intent.stateVersion + 1,
         verifiedAt: now,
         resolvedAt: now,
@@ -372,6 +396,37 @@ export async function manualMatchTransaction(
         : []),
     ])
   );
+
+  if (impersonation) {
+    await db
+      .insert(adminAuditLogs)
+      .values({
+        id: `aud_${generateSecureToken(12)}`,
+        adminUserId: impersonation.adminUserId,
+        adminEmail: impersonation.adminEmail,
+        sessionId: impersonation.parentAdminSessionId,
+        action: 'PAYMENT_MANUAL_RESOLVE',
+        targetType: 'payment_intent',
+        targetId: intent?.id ?? payload.smsLedgerId,
+        metadataJson: JSON.stringify({
+          merchantId: merchant.id,
+          externalOrderId: payload.externalOrderId,
+          smsLedgerId: row.id,
+          trxId: row.trxId,
+          amount: row.amount,
+          impersonationSessionId: impersonation.sessionId,
+          accessMode: impersonation.accessMode,
+          deviceType: impersonation.deviceType,
+          decision: 'MANUAL_MATCH',
+        }),
+        ipAddress:
+          ctx?.req.header('cf-connecting-ip')?.trim() ||
+          ctx?.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+          null,
+        createdAt: now,
+      })
+      .catch((err) => console.warn('[ManualMatch] Audit log warning:', err));
+  }
 
   return claimed[0];
 }

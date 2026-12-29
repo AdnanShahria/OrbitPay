@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AppError, NotFoundError, ValidationError } from '../../shared/errors';
-import { authMasterAdminMiddleware } from '../../shared/middleware';
+import { authMasterAdminMiddleware, requireAdminWriteMiddleware } from '../../shared/middleware';
 import type { AppContextEnv } from '../../shared/types';
 import {
   broadcastAppUpdate,
@@ -110,7 +110,7 @@ appPublicRoutes.get('/download/:id', async (c) => {
 });
 
 export const adminReleasesRoutes = new Hono<AppContextEnv>();
-adminReleasesRoutes.use('*', authMasterAdminMiddleware);
+adminReleasesRoutes.use('*', authMasterAdminMiddleware, requireAdminWriteMiddleware);
 
 /**
  * GET /api/v1/admin/releases

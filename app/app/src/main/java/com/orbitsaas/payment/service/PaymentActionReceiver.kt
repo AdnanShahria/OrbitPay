@@ -41,6 +41,10 @@ class PaymentActionReceiver : BroadcastReceiver() {
                     Log.w(TAG, "Ignoring notification action while signed out.")
                     return@launch
                 }
+                if (prefs.isMonitorMode && prefs.activeMonitorAccessMode != PreferencesManager.ACCESS_MODE_SUPPORT) {
+                    Log.w(TAG, "Ignoring notification action in READ_ONLY monitor mode.")
+                    return@launch
+                }
 
                 val apiClient = OrbitApiClient(prefs)
                 val refLabel = externalRefId.ifBlank { intentId }

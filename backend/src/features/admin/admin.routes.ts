@@ -3,13 +3,16 @@ import type { AppDb } from '../../db/client';
 import type { AppContextEnv } from '../../shared/types';
 import {
   authenticateAdminJwt,
+  authenticateMonitorJwt,
   authMasterAdminMiddleware,
+  peekJwtTyp,
+  requireAdminWriteMiddleware,
   requireSuperAdminMiddleware,
   resolveEncryptionSecret,
   resolveMasterAdminKey,
   safeWaitUntil,
 } from '../../shared/middleware';
-import { NotFoundError } from '../../shared/errors';
+import { ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/errors';
 import { emitMerchantRealtimeEvent } from '../realtime/realtime.service';
 import { createWalletSchema, updateWalletSchema } from '../wallets/wallets.schema';
 import {
@@ -26,6 +29,9 @@ import { checkCoreTablesHealth, ensureRuntimeSchema } from '../../db/bootstrap';
 import {
   verifyAdminKeySchema,
   adminLoginSchema,
+  impersonateProjectSchema,
+  exitImpersonationSchema,
+  adminQueueQuerySchema,
   bootstrapAdminSchema,
   createAdminUserSchema,
   updateAdminUserSchema,
@@ -38,9 +44,11 @@ import {
 import {
   bootstrapFirstAdmin,
   createAdminUser,
+  exitImpersonation,
   extractAdminActor,
   extractAdminRequestMeta,
   getAdminAuthContext,
+  issueImpersonationToken,
   listAdminSecurityState,
   loginAdminWithMasterKey,
   loginAdminWithPassword,
@@ -86,30 +94,95 @@ import {
   updatePlatformSettings,
   updatePlatformSettingsSchema,
 } from './platform-settings.service';
-import { merchants } from '../../db/schema';
-import { eq } from 'drizzle-orm';
+import { adminMerchantScopes, merchants } from '../../db/schema';
+import { and, eq } from 'drizzle-orm';
 
 const router = new Hono<AppContextEnv>();
 const requireAdminAuth = authMasterAdminMiddleware;
+const requireAdminWrite = requireAdminWriteMiddleware;
+
+async function ensureAdminMerchantScope(
+  db: AppDb,
+  adminUserId: string | undefined,
+  adminRole: string | undefined,
+  merchantId: string,
+  requireResolve = false
+): Promise<void> {
+  if (adminRole !== 'SUPPORT_MONITOR') return;
+  if (!adminUserId) {
+    throw new ForbiddenError('Support Monitor scope check failed');
+  }
+  const rows = await db
+    .select({ canResolvePayments: adminMerchantScopes.canResolvePayments })
+    .from(adminMerchantScopes)
+    .where(
+      and(
+        eq(adminMerchantScopes.adminUserId, adminUserId),
+        eq(adminMerchantScopes.merchantId, merchantId)
+      )
+    )
+    .limit(1);
+  if (!rows[0]) {
+    throw new ForbiddenError('Support Monitor is not assigned to this merchant');
+  }
+  if (requireResolve && !rows[0].canResolvePayments) {
+    throw new ForbiddenError(
+      'Support Monitor does not have payment resolution permission for this merchant'
+    );
+  }
+}
 
 /**
  * POST /api/v1/admin/auth/login
- * Authenticates a Hub Admin via email + password OR Master Admin Key, issuing a 24h Admin JWT.
+ * Authenticates a Hub Admin via email + password OR Master Admin Key, issuing a signed Admin JWT.
  */
 router.post('/auth/login', async (c) => {
   const db = c.get('db');
   const body = await c.req.json().catch(() => ({}));
   const input = adminLoginSchema.parse(body);
   const meta = extractAdminRequestMeta(c);
+  const deviceInfo = { deviceType: input.deviceType, deviceName: input.deviceName };
 
   const result = input.adminKey
-    ? await loginAdminWithMasterKey(db, c.env, input.adminKey, meta)
-    : await loginAdminWithPassword(db, c.env, input.email!, input.password!, meta);
+    ? await loginAdminWithMasterKey(db, c.env, input.adminKey, meta, deviceInfo)
+    : await loginAdminWithPassword(db, c.env, input.email!, input.password!, meta, deviceInfo);
 
   return c.json({
     success: true,
     data: result,
   });
+});
+
+/**
+ * POST /api/v1/admin/auth/exit-impersonation
+ * Revokes an active Monitor Mode session and closes tagged push sockets.
+ * Accepts EITHER `ORBIT_ADMIN_JWT` OR `ORBIT_MONITOR_JWT`.
+ */
+router.post('/auth/exit-impersonation', async (c) => {
+  const db = c.get('db');
+  const authHeader = c.req.header('authorization');
+  const bearerToken =
+    authHeader && authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.substring(7).trim()
+      : undefined;
+
+  if (!bearerToken || bearerToken.split('.').length !== 3) {
+    throw new UnauthorizedError('Bearer Admin or Monitor JWT is required to exit impersonation');
+  }
+
+  const typ = peekJwtTyp(bearerToken);
+  if (typ === 'ORBIT_MONITOR_JWT') {
+    await authenticateMonitorJwt(c, db, bearerToken, undefined, { skipRouteGuard: true });
+  } else if (typ === 'ORBIT_ADMIN_JWT') {
+    await authenticateAdminJwt(c, db, bearerToken);
+  } else {
+    throw new UnauthorizedError('Unsupported token type for exit-impersonation');
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const input = exitImpersonationSchema.parse(body);
+  const data = await exitImpersonation(db, c.env, c, input);
+  return c.json({ success: true, data });
 });
 
 /**
@@ -191,7 +264,12 @@ router.post('/auth/bootstrap', requireAdminAuth, requireSuperAdminMiddleware, as
  */
 router.post('/auth/logout', requireAdminAuth, async (c) => {
   const db = c.get('db');
-  const result = await logoutAdminSession(db, c.get('adminSessionId'), extractAdminActor(c));
+  const result = await logoutAdminSession(
+    db,
+    c.get('adminSessionId'),
+    extractAdminActor(c),
+    c.env
+  );
   c.header('Clear-Site-Data', '"cache"');
   return c.json({ success: true, data: result });
 });
@@ -206,7 +284,7 @@ router.post('/auth/logout-all', requireAdminAuth, requireSuperAdminMiddleware, a
   const input = logoutAllAdminSchema.parse(body);
   const exceptSessionId = input.includeCurrent ? undefined : c.get('adminSessionId');
 
-  const result = await logoutAllAdminSessions(db, exceptSessionId, extractAdminActor(c));
+  const result = await logoutAllAdminSessions(db, exceptSessionId, extractAdminActor(c), c.env);
   if (input.includeCurrent) {
     c.header('Clear-Site-Data', '"cache"');
   }
@@ -217,7 +295,7 @@ router.post('/auth/logout-all', requireAdminAuth, requireSuperAdminMiddleware, a
  * GET /api/v1/admin/auth/security
  * Lists recent admin sessions, admin accounts, and audit logs.
  */
-router.get('/auth/security', requireAdminAuth, async (c) => {
+router.get('/auth/security', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const data = await listAdminSecurityState(db);
   return c.json({ success: true, data });
@@ -227,10 +305,10 @@ router.get('/auth/security', requireAdminAuth, async (c) => {
  * DELETE /api/v1/admin/auth/sessions/:sessionId
  * Revokes a specific Admin JWT session immediately.
  */
-router.delete('/auth/sessions/:sessionId', requireAdminAuth, async (c) => {
+router.delete('/auth/sessions/:sessionId', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const sessionId = c.req.param('sessionId');
-  const result = await revokeSpecificAdminSession(db, sessionId, extractAdminActor(c));
+  const result = await revokeSpecificAdminSession(db, sessionId, extractAdminActor(c), c.env);
   return c.json({ success: true, data: result });
 });
 
@@ -267,7 +345,8 @@ router.patch('/auth/users/:id', requireAdminAuth, requireSuperAdminMiddleware, a
     id,
     input,
     extractAdminActor(c),
-    c.env.ENCRYPTION_PEPPER
+    c.env.ENCRYPTION_PEPPER,
+    c.env
   );
   return c.json({ success: true, data: updated });
 });
@@ -312,11 +391,11 @@ async function handleRepairSchema(db: AppDb) {
   };
 }
 
-router.post('/system/ensure-schema', requireAdminAuth, async (c) => {
+router.post('/system/ensure-schema', requireAdminAuth, requireAdminWrite, async (c) => {
   return c.json(await handleRepairSchema(c.get('db')));
 });
 
-router.post('/repair-schema', requireAdminAuth, async (c) => {
+router.post('/repair-schema', requireAdminAuth, requireAdminWrite, async (c) => {
   return c.json(await handleRepairSchema(c.get('db')));
 });
 
@@ -324,7 +403,7 @@ router.post('/repair-schema', requireAdminAuth, async (c) => {
  * GET /api/v1/admin/settings
  * Returns platform-wide public branding, WhatsApp CTA, and orbitsaas.cloud marketing settings.
  */
-router.get('/settings', requireAdminAuth, async (c) => {
+router.get('/settings', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const settings = await getPlatformSettings(db);
   return c.json({ success: true, data: settings });
@@ -334,7 +413,7 @@ router.get('/settings', requireAdminAuth, async (c) => {
  * PATCH /api/v1/admin/settings
  * Updates platform-wide WhatsApp CTA number and orbitsaas.cloud marketing settings.
  */
-router.patch('/settings', requireAdminAuth, async (c) => {
+router.patch('/settings', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const body = await c.req.json().catch(() => ({}));
   const input = updatePlatformSettingsSchema.parse(body);
@@ -358,15 +437,31 @@ router.get('/overview', requireAdminAuth, async (c) => {
  */
 router.get('/projects', requireAdminAuth, async (c) => {
   const db = c.get('db');
-  const projects = await getAdminProjects(db, c.env);
+  const projects = await getAdminProjects(db, c.env, {
+    adminUserId: c.get('adminUserId'),
+    adminRole: c.get('adminRole'),
+  });
   return c.json({ success: true, data: projects });
+});
+
+/**
+ * POST /api/v1/admin/projects/:id/impersonate
+ * Mints a short-lived domain-separated `ORBIT_MONITOR_JWT` bound to `impersonation_sessions`.
+ */
+router.post('/projects/:id/impersonate', requireAdminAuth, async (c) => {
+  const db = c.get('db');
+  const merchantId = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const input = impersonateProjectSchema.parse(body);
+  const data = await issueImpersonationToken(db, c.env, c, merchantId, input);
+  return c.json({ success: true, data });
 });
 
 /**
  * POST /api/v1/admin/projects
  * Onboards a new client merchant store.
  */
-router.post('/projects', requireAdminAuth, async (c) => {
+router.post('/projects', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const body = await c.req.json();
   const input = createProjectSchema.parse(body);
@@ -385,7 +480,7 @@ router.post('/projects', requireAdminAuth, async (c) => {
  * PATCH /api/v1/admin/projects/:id
  * Updates project configuration or toggles active state.
  */
-router.patch('/projects/:id', requireAdminAuth, async (c) => {
+router.patch('/projects/:id', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const id = c.req.param('id');
   const body = await c.req.json();
@@ -402,7 +497,10 @@ router.patch('/projects/:id', requireAdminAuth, async (c) => {
 router.get('/projects/:id/inspect', requireAdminAuth, async (c) => {
   const db = c.get('db');
   const id = c.req.param('id');
-  const data = await inspectAdminProject(db, id, c.env);
+  await ensureAdminMerchantScope(db, c.get('adminUserId'), c.get('adminRole'), id);
+  const data = await inspectAdminProject(db, id, c.env, {
+    adminRole: c.get('adminRole'),
+  });
   return c.json({ success: true, data });
 });
 
@@ -411,7 +509,7 @@ router.get('/projects/:id/inspect', requireAdminAuth, async (c) => {
  * Returns Admin-only merchant credentials (including viewable API key when encrypted copy exists)
  * and all sub-project IDs, API keys, publishable keys, and webhook secrets.
  */
-router.get('/projects/:id/credentials', requireAdminAuth, async (c) => {
+router.get('/projects/:id/credentials', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const id = c.req.param('id');
   const data = await getAdminProjectCredentials(db, id, resolveEncryptionSecret(c.env));
@@ -422,7 +520,7 @@ router.get('/projects/:id/credentials', requireAdminAuth, async (c) => {
  * POST /api/v1/admin/projects/:id/rotate-keys
  * Rotates a merchant's API key, webhook secret, and/or device key from Hub Admin.
  */
-router.post('/projects/:id/rotate-keys', requireAdminAuth, async (c) => {
+router.post('/projects/:id/rotate-keys', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const merchantId = c.req.param('id');
   await requireProjectMerchant(db, merchantId);
@@ -472,7 +570,7 @@ router.get('/webhooks', requireAdminAuth, async (c) => {
  * POST /api/v1/admin/webhooks/retry
  * Dispatches pending webhooks with exponential backoff.
  */
-router.post('/webhooks/retry', requireAdminAuth, async (c) => {
+router.post('/webhooks/retry', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const result = await processWebhookRetries(db, c.env);
   return c.json({ success: true, data: result });
@@ -480,11 +578,19 @@ router.post('/webhooks/retry', requireAdminAuth, async (c) => {
 
 /**
  * GET /api/v1/admin/queue
- * Cross-project pending verification queue.
+ * Cross-project pending & manual-review verification queue with escalationSummary.
  */
 router.get('/queue', requireAdminAuth, async (c) => {
   const db = c.get('db');
-  const queue = await getAdminQueue(db);
+  const query = adminQueueQuerySchema.parse(c.req.query());
+  const queue = await getAdminQueue(db, {
+    status: query.status,
+    merchantId: query.merchantId,
+    viewer: {
+      adminUserId: c.get('adminUserId'),
+      adminRole: c.get('adminRole'),
+    },
+  });
   return c.json({ success: true, data: queue });
 });
 
@@ -492,7 +598,7 @@ router.get('/queue', requireAdminAuth, async (c) => {
  * POST /api/v1/admin/seed-demo
  * Seeds realistic connected projects for immediate multi-tenant demonstration.
  */
-router.post('/seed-demo', requireAdminAuth, async (c) => {
+router.post('/seed-demo', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const demoProjects = [
     {
@@ -543,7 +649,7 @@ router.post('/seed-demo', requireAdminAuth, async (c) => {
  * GET /api/v1/admin/projects/:id/users
  * Lists provisioned users and recent JWT sessions for a project.
  */
-router.get('/projects/:id/users', requireAdminAuth, async (c) => {
+router.get('/projects/:id/users', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const projectId = c.req.param('id');
   const result = await getProjectUsersAndSessions(db, projectId);
@@ -554,7 +660,7 @@ router.get('/projects/:id/users', requireAdminAuth, async (c) => {
  * POST /api/v1/admin/projects/:id/users
  * Provisions a new user account for a client project.
  */
-router.post('/projects/:id/users', requireAdminAuth, async (c) => {
+router.post('/projects/:id/users', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const projectId = c.req.param('id');
   const body = await c.req.json();
@@ -568,7 +674,7 @@ router.post('/projects/:id/users', requireAdminAuth, async (c) => {
  * POST /api/v1/admin/users/:userId/reset-password
  * Resets a user's password and revokes their active sessions.
  */
-router.post('/users/:userId/reset-password', requireAdminAuth, async (c) => {
+router.post('/users/:userId/reset-password', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const userId = c.req.param('userId');
   const body = await c.req.json().catch(() => ({}));
@@ -582,7 +688,7 @@ router.post('/users/:userId/reset-password', requireAdminAuth, async (c) => {
  * DELETE /api/v1/admin/sessions/:sessionId
  * Immediately revokes an active JWT auth session.
  */
-router.delete('/sessions/:sessionId', requireAdminAuth, async (c) => {
+router.delete('/sessions/:sessionId', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const sessionId = c.req.param('sessionId');
   const result = await revokeAdminSession(db, sessionId);
@@ -601,7 +707,7 @@ async function requireProjectMerchant(db: AppDb, projectId: string) {
  * POST /api/v1/admin/projects/:id/wallets
  * Registers a new MFS wallet for a merchant project directly from Hub Admin.
  */
-router.post('/projects/:id/wallets', requireAdminAuth, async (c) => {
+router.post('/projects/:id/wallets', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const projectId = c.req.param('id');
   const merchant = await requireProjectMerchant(db, projectId);
@@ -624,7 +730,7 @@ router.post('/projects/:id/wallets', requireAdminAuth, async (c) => {
  * PATCH /api/v1/admin/projects/:id/wallets/:walletId
  * Updates a merchant wallet number or status directly from Hub Admin.
  */
-router.patch('/projects/:id/wallets/:walletId', requireAdminAuth, async (c) => {
+router.patch('/projects/:id/wallets/:walletId', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const projectId = c.req.param('id');
   const walletId = c.req.param('walletId');
@@ -648,7 +754,7 @@ router.patch('/projects/:id/wallets/:walletId', requireAdminAuth, async (c) => {
  * DELETE /api/v1/admin/projects/:id/wallets/:walletId
  * Deletes a wallet belonging to the specified merchant project.
  */
-router.delete('/projects/:id/wallets/:walletId', requireAdminAuth, async (c) => {
+router.delete('/projects/:id/wallets/:walletId', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const projectId = c.req.param('id');
   const walletId = c.req.param('walletId');
@@ -670,7 +776,7 @@ router.delete('/projects/:id/wallets/:walletId', requireAdminAuth, async (c) => 
  * POST /api/v1/admin/projects/:id/payment-links
  * Creates a hosted Payment Link for a merchant project directly from Hub Admin.
  */
-router.post('/projects/:id/payment-links', requireAdminAuth, async (c) => {
+router.post('/projects/:id/payment-links', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const projectId = c.req.param('id');
   const merchant = await requireProjectMerchant(db, projectId);
@@ -708,7 +814,7 @@ router.get('/projects/:id/sub-projects', requireAdminAuth, async (c) => {
  * POST /api/v1/admin/projects/:id/sub-projects
  * Provisions a new sub-project under a merchant with Common or Specific SIM wallet assignment.
  */
-router.post('/projects/:id/sub-projects', requireAdminAuth, async (c) => {
+router.post('/projects/:id/sub-projects', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const merchantId = c.req.param('id');
   await requireProjectMerchant(db, merchantId);
@@ -748,7 +854,7 @@ router.post('/projects/:id/sub-projects', requireAdminAuth, async (c) => {
  * PATCH /api/v1/admin/projects/:id/sub-projects/:subProjectId
  * Updates a sub-project's settings, active status, or assigned SIM wallets.
  */
-router.patch('/projects/:id/sub-projects/:subProjectId', requireAdminAuth, async (c) => {
+router.patch('/projects/:id/sub-projects/:subProjectId', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const merchantId = c.req.param('id');
   const subProjectId = c.req.param('subProjectId');
@@ -776,7 +882,7 @@ router.patch('/projects/:id/sub-projects/:subProjectId', requireAdminAuth, async
  * POST /api/v1/admin/projects/:id/sub-projects/:subProjectId/rotate-keys
  * Rotates a sub-project's API key and/or webhook secret.
  */
-router.post('/projects/:id/sub-projects/:subProjectId/rotate-keys', requireAdminAuth, async (c) => {
+router.post('/projects/:id/sub-projects/:subProjectId/rotate-keys', requireAdminAuth, requireAdminWrite, async (c) => {
   const db = c.get('db');
   const merchantId = c.req.param('id');
   const subProjectId = c.req.param('subProjectId');
@@ -837,11 +943,14 @@ router.post('/projects/:id/payments/:paymentIntentId/resolve', requireAdminAuth,
   const db = c.get('db');
   const projectId = c.req.param('id');
   const paymentIntentId = c.req.param('paymentIntentId');
+  await ensureAdminMerchantScope(db, c.get('adminUserId'), c.get('adminRole'), projectId, true);
   const merchant = await requireProjectMerchant(db, projectId);
   const body = await c.req.json();
   const input = resolvePaymentSchema.parse(body);
   const actor = extractAdminActor(c);
+  const actorRole = c.get('adminRole') || 'SUPER_ADMIN';
 
+  // Always ignore client-supplied resolvedBy; derive strictly from verified server actor context
   const result = await resolvePaymentIntent(
     db,
     c.env,
@@ -850,14 +959,34 @@ router.post('/projects/:id/payments/:paymentIntentId/resolve', requireAdminAuth,
     {
       ...input,
       resolutionSource: 'ORBIT_DASHBOARD',
-      resolvedBy: input.resolvedBy ?? {
+      resolvedBy: {
         id: actor.id ?? undefined,
         email: actor.email ?? undefined,
-        role: 'MASTER_ADMIN',
+        role: actorRole,
       },
     },
-    { ctx: c }
+    {
+      ctx: c,
+      actorMeta: {
+        sessionId: actor.sessionId ?? null,
+        ipAddress: actor.ipAddress ?? null,
+      },
+    }
   );
+
+  await recordAdminAudit(db, {
+    actor,
+    action: 'PAYMENT_MANUAL_RESOLVE',
+    targetType: 'payment_intent',
+    targetId: paymentIntentId,
+    metadata: {
+      merchantId: merchant.id,
+      decision: input.decision,
+      reason: input.reason ?? null,
+      trxId: input.trxId ?? null,
+      actorRole,
+    },
+  });
 
   return c.json({ success: true, data: result });
 });

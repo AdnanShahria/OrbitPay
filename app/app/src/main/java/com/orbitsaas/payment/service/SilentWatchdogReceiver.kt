@@ -18,7 +18,7 @@ class SilentWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val appContext = context.applicationContext
         val prefs = runCatching { PreferencesManager(appContext) }.getOrNull() ?: return
-        if (!prefs.isLoggedIn()) {
+        if (!prefs.isLoggedIn() || prefs.isMonitorMode) {
             SilentWatchdogScheduler.cancel(appContext)
             return
         }

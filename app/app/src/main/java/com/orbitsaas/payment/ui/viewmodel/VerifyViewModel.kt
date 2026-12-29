@@ -52,6 +52,9 @@ data class VerifyUiState(
     val selectedTab: VerifyTab = VerifyTab.REVIEW_QUEUE,
     val serverUrl: String = "",
     val storeName: String = "",
+    val isMonitorMode: Boolean = false,
+    val activeMonitorAccessMode: String = "READ_ONLY",
+    val activeMerchantId: String = "",
     val reviewIntents: List<PaymentIntentDto> = emptyList(),
     val isLoadingReviewIntents: Boolean = false,
     val reviewIntentsError: String? = null,
@@ -76,24 +79,64 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
     private val preferences = PreferencesManager(application)
     private val apiClient = OrbitApiClient(preferences)
     private var lastPushRefreshMs = 0L
+    @Volatile
+    private var switchEpoch = 0L
+    private var lastObservedMerchantId = preferences.impersonatedMerchantId
 
     private val _uiState = MutableStateFlow(
         VerifyUiState(
             serverUrl = preferences.serverUrl,
-            storeName = preferences.storeName
+            storeName = if (preferences.isMonitorMode) preferences.impersonatedMerchantName else preferences.storeName,
+            isMonitorMode = preferences.isMonitorMode,
+            activeMonitorAccessMode = preferences.activeMonitorAccessMode,
+            activeMerchantId = if (preferences.isMonitorMode) preferences.impersonatedMerchantId else preferences.merchantId
         )
     )
     val uiState: StateFlow<VerifyUiState> = _uiState.asStateFlow()
 
     init {
-        loadReviewIntents()
-        loadUnclaimed()
-        loadUnpaidOrders()
+        if (!preferences.isMonitorMode || preferences.impersonatedMerchantId.isNotBlank()) {
+            loadReviewIntents()
+            loadUnclaimed()
+            loadUnpaidOrders()
+        }
+        viewModelScope.launch {
+            preferences.isMonitorModeFlow.collect { isMonitor ->
+                _uiState.update {
+                    it.copy(
+                        isMonitorMode = isMonitor,
+                        storeName = if (isMonitor) preferences.impersonatedMerchantName else preferences.storeName,
+                        activeMerchantId = if (isMonitor) preferences.impersonatedMerchantId else preferences.merchantId
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            preferences.activeMonitorAccessModeFlow.collect { mode ->
+                _uiState.update { it.copy(activeMonitorAccessMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            preferences.impersonatedMerchantIdFlow.collect { merchantId ->
+                if (preferences.isMonitorMode && merchantId != lastObservedMerchantId) {
+                    lastObservedMerchantId = merchantId
+                    resetAndReloadForSwitch(merchantId, preferences.impersonatedMerchantName)
+                }
+            }
+        }
+        viewModelScope.launch {
+            preferences.impersonatedMerchantNameFlow.collect { name ->
+                if (preferences.isMonitorMode) {
+                    _uiState.update { it.copy(storeName = name) }
+                }
+            }
+        }
         viewModelScope.launch {
             DynamicPushDispatcher.refreshEvents.collect { reason ->
                 val now = System.currentTimeMillis()
                 if (now - lastPushRefreshMs < PUSH_REFRESH_COOLDOWN_MS) return@collect
                 lastPushRefreshMs = now
+                if (preferences.isMonitorMode && preferences.impersonatedMerchantId.isBlank()) return@collect
 
                 when {
                     reason.startsWith("order.") -> loadUnpaidOrders()
@@ -102,6 +145,42 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun onMerchantSwitched() {
+        val currentId = if (preferences.isMonitorMode) preferences.impersonatedMerchantId else preferences.merchantId
+        val currentName = if (preferences.isMonitorMode) preferences.impersonatedMerchantName else preferences.storeName
+        resetAndReloadForSwitch(currentId, currentName)
+    }
+
+    private fun resetAndReloadForSwitch(merchantId: String, storeName: String) {
+        switchEpoch++
+        lastObservedMerchantId = merchantId
+        _uiState.update {
+            it.copy(
+                activeMerchantId = merchantId,
+                storeName = storeName,
+                reviewIntents = emptyList(),
+                reviewIntentsError = null,
+                unpaidOrders = emptyList(),
+                unpaidOrdersError = null,
+                unclaimedItems = emptyList(),
+                unclaimedError = null,
+                selectedSms = null,
+                candidates = emptyList(),
+                candidatesError = null
+            )
+        }
+        if (!preferences.isMonitorMode || merchantId.isNotBlank()) {
+            loadReviewIntents()
+            loadUnclaimed()
+            loadUnpaidOrders()
+        }
+    }
+
+    private fun canMutate(): Boolean {
+        return !preferences.isMonitorMode ||
+            preferences.activeMonitorAccessMode.equals("SUPPORT", ignoreCase = true)
     }
 
     fun selectTab(tab: VerifyTab) {
@@ -122,11 +201,13 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadReviewIntents() {
+        val epoch = switchEpoch
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingReviewIntents = true, reviewIntentsError = null) }
             val result = withContext(Dispatchers.IO) {
                 apiClient.listPaymentIntents(limit = 50)
             }
+            if (epoch != switchEpoch) return@launch
             result.onSuccess { data ->
                 val actionable = data.items.filter { intent ->
                     intent.status.uppercase(Locale.US) in setOf(
@@ -161,11 +242,13 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadUnpaidOrders() {
+        val epoch = switchEpoch
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingUnpaidOrders = true, unpaidOrdersError = null) }
             val result = withContext(Dispatchers.IO) {
                 apiClient.fetchOrders()
             }
+            if (epoch != switchEpoch) return@launch
             result.onSuccess { data ->
                 val pending = data.items.filter { order ->
                     order.paymentStatus.uppercase(Locale.US) != "PAID" &&
@@ -197,6 +280,7 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
         reason: String? = null,
         isCorrection: Boolean = false
     ) {
+        if (!canMutate()) return
         if (_uiState.value.actionInProgressIntentId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(actionInProgressIntentId = intentId) }
@@ -256,6 +340,7 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun triggerIntentAction(intentId: String, actionId: String, actionLabel: String) {
+        if (!canMutate()) return
         if (_uiState.value.actionInProgressIntentId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(actionInProgressIntentId = intentId) }
@@ -294,6 +379,7 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun performOrderAction(externalOrderId: String, action: String) {
+        if (!canMutate()) return
         if (_uiState.value.actionInProgressOrderId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(actionInProgressOrderId = externalOrderId) }
@@ -343,11 +429,13 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadUnclaimed() {
+        val epoch = switchEpoch
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingUnclaimed = true, unclaimedError = null) }
             val result = withContext(Dispatchers.IO) {
                 apiClient.fetchTransactions(50, 0, null, "UNCLAIMED", null)
             }
+            if (epoch != switchEpoch) return@launch
             result.onSuccess { page ->
                 _uiState.update {
                     it.copy(
@@ -478,6 +566,7 @@ class VerifyViewModel(application: Application) : AndroidViewModel(application) 
         customerEmail: String?,
         onCompleted: () -> Unit = {}
     ) {
+        if (!canMutate()) return
         val trimmedOrderId = externalOrderId.trim()
         if (trimmedOrderId.isBlank() || _uiState.value.isSubmittingMatch) return
         val trimmedEmail = customerEmail?.trim()?.ifBlank { null }

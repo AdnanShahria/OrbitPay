@@ -46,8 +46,8 @@ class PushListener : NotificationListenerService() {
         serviceScope.launch {
             try {
                 val prefs = PreferencesManager(applicationContext)
-                if (!prefs.isLoggedIn()) {
-                    Log.d(TAG, "Ignoring MFS notification while signed out.")
+                if (!prefs.isSmsCaptureAllowed()) {
+                    Log.d(TAG, "Ignoring MFS notification (signed out, unconfigured, or monitor mode).")
                     return@launch
                 }
 

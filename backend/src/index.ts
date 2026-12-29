@@ -2,7 +2,12 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import type { AppContextEnv } from './shared/types';
-import { authMasterAdminMiddleware, dbMiddleware, errorHandler } from './shared/middleware';
+import {
+  authMasterAdminMiddleware,
+  dbMiddleware,
+  errorHandler,
+  requireAdminWriteMiddleware,
+} from './shared/middleware';
 import { timingSafeEqual } from './shared/crypto';
 import { runCronScope } from './cron/scheduler';
 import checkoutRoutes from './features/checkout/checkout.routes';
@@ -136,7 +141,7 @@ app.route('/api/v1/admin', adminRoutes);
 app.route('/api/v1/router', routerRoutes);
 
 // 6. Webhook Retries Engine Trigger (Protected by Master Admin Key)
-app.post('/api/v1/webhooks/retry', authMasterAdminMiddleware, async (c) => {
+app.post('/api/v1/webhooks/retry', authMasterAdminMiddleware, requireAdminWriteMiddleware, async (c) => {
   const db = c.get('db');
   const result = await processWebhookRetries(db, c.env);
   return c.json({ success: true, data: result });

@@ -50,7 +50,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orbitsaas.payment.R
+import com.orbitsaas.payment.ui.components.MonitorSegmentedToggle
 import com.orbitsaas.payment.ui.theme.OrbitSemanticColors
 import com.orbitsaas.payment.ui.theme.StatusRed
 import com.orbitsaas.payment.ui.theme.StatusRedBg
@@ -79,12 +82,15 @@ fun LoginScreen(
     onLoginClick: (serverUrl: String, email: String, password: String) -> Unit,
     onManualSetupClick: () -> Unit,
     onToggleTheme: () -> Unit,
-    onClearError: () -> Unit
+    onClearError: () -> Unit,
+    onMonitorLoginClick: (serverUrl: String, email: String, password: String) -> Unit = onLoginClick
 ) {
     val focusManager = LocalFocusManager.current
     val redFg = OrbitSemanticColors.statusRed
 
     val serverUrl = state.serverUrl.ifBlank { "https://payment.orbitsaas.cloud" }
+    var loginModeIndex by rememberSaveable { mutableIntStateOf(0) }
+    val isMonitorTab = loginModeIndex == 1
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
@@ -106,7 +112,11 @@ fun LoginScreen(
 
     val submitLogin = {
         focusManager.clearFocus()
-        onLoginClick(serverUrl, email, password)
+        if (isMonitorTab) {
+            onMonitorLoginClick(serverUrl, email, password)
+        } else {
+            onLoginClick(serverUrl, email, password)
+        }
     }
 
     Scaffold(
@@ -177,6 +187,30 @@ fun LoginScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
+                    )
+                }
+
+                // Dual-mode segmented pill (Merchant | Support / Monitor)
+                MonitorSegmentedToggle(
+                    options = listOf(
+                        stringResource(R.string.monitor_login_tab_merchant),
+                        stringResource(R.string.monitor_login_tab_support)
+                    ),
+                    selectedIndex = loginModeIndex,
+                    enabled = !state.isLoggingIn,
+                    onSelect = { idx ->
+                        loginModeIndex = idx
+                        if (state.loginError != null) onClearError()
+                    }
+                )
+
+                AnimatedVisibility(visible = isMonitorTab) {
+                    Text(
+                        text = stringResource(R.string.monitor_login_helper),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
@@ -374,46 +408,53 @@ fun LoginScreen(
                                 )
                             } else {
                                 Text(
-                                    text = stringResource(R.string.login_sign_in_button),
+                                    text = stringResource(
+                                        if (isMonitorTab) R.string.monitor_login_sign_in_cta
+                                        else R.string.login_sign_in_button
+                                    ),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
 
-                        Text(
-                            text = stringResource(R.string.login_credentials_hint),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (!isMonitorTab) {
+                            Text(
+                                text = stringResource(R.string.login_credentials_hint),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
 
-                // Secondary Fallback Setup Button
-                OutlinedButton(
-                    onClick = onManualSetupClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    enabled = !state.isLoggingIn,
-                    shape = fieldShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Key,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(
-                        text = stringResource(R.string.login_manual_setup_button),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                // Secondary Fallback Setup Button (hidden in Support / Monitor mode)
+                if (!isMonitorTab) {
+                    OutlinedButton(
+                        onClick = onManualSetupClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        enabled = !state.isLoggingIn,
+                        shape = fieldShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = stringResource(R.string.login_manual_setup_button),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
 

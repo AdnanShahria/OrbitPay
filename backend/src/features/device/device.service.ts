@@ -24,6 +24,7 @@ import { sanitizePhoneNumber } from '../../shared/parsers/mfs';
 import { evaluateSmsTrust } from '../../shared/sms-trust';
 import type { AppContextEnv, Env } from '../../shared/types';
 import {
+  buildEscalationSummary,
   computeDeviceOnlineStatus,
   evaluateSixFactors,
   executeAtomicVerificationCas,
@@ -31,6 +32,7 @@ import {
   parseDisplayMetadata,
   resolveDisplayReferenceValue,
   syncVerifiedOrderAndSession,
+  type EscalationSummary,
 } from '../payments/verification.engine';
 import {
   getWalletsOverview,
@@ -77,9 +79,12 @@ export interface SyncReviewIntentItem {
   externalRefId: string;
   provider: string;
   amount: number;
+  baseAmount: number;
+  uniqueAmount: number;
   status: string;
   trxId: string;
   escalationReason: string;
+  escalationSummary: EscalationSummary | null;
   title: string;
   updatedAt: string;
 }
@@ -1060,6 +1065,25 @@ export async function getSyncPayload(
       .limit(50),
   ]);
 
+  // Batch-load linked sms_ledger amounts in 1 query for authoritative escalationSummary
+  const ledgerIds = Array.from(
+    new Set(
+      reviewRows
+        .map((r) => r.smsLedgerId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const ledgerAmountMap = new Map<string, number>();
+  if (ledgerIds.length > 0) {
+    const ledgerRows = await db
+      .select({ id: smsLedger.id, amount: smsLedger.amount })
+      .from(smsLedger)
+      .where(and(eq(smsLedger.merchantId, merchantId), inArray(smsLedger.id, ledgerIds)));
+    for (const lr of ledgerRows) {
+      ledgerAmountMap.set(lr.id, lr.amount);
+    }
+  }
+
   return {
     serverTime,
     verified: verifiedRows.map((row) => ({
@@ -1072,14 +1096,19 @@ export async function getSyncPayload(
     orders,
     reviewIntents: reviewRows.map((row) => {
       const display = parseDisplayMetadata(row.displayJson, '', row.externalRefId);
+      const smsAmount = row.smsLedgerId ? ledgerAmountMap.get(row.smsLedgerId) ?? null : null;
+      const escalationSummary = buildEscalationSummary(row, smsAmount);
       return {
         id: row.id,
         externalRefId: resolveDisplayReferenceValue(display, row.metadataJson) || row.externalRefId,
         provider: row.provider || 'MFS',
         amount: row.paidAmount ?? row.uniqueAmount,
+        baseAmount: row.baseAmount,
+        uniqueAmount: row.uniqueAmount,
         status: row.status,
         trxId: row.trxId || '',
         escalationReason: row.escalationReason || '',
+        escalationSummary,
         title: display.title || display.appName || '',
         updatedAt: row.updatedAt.toISOString(),
       };

@@ -19,6 +19,7 @@ class FcmService : FirebaseMessagingService() {
         super.onNewToken(token)
         Log.i(TAG, "New FCM Token received.")
         val prefs = PreferencesManager(applicationContext)
+        if (prefs.isMonitorMode) return
         prefs.fcmToken = token
 
         // Enqueue sync to report new token to backend
@@ -27,6 +28,8 @@ class FcmService : FirebaseMessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
+        val prefs = PreferencesManager(applicationContext)
+        if (prefs.isMonitorMode) return
         Log.d(TAG, "FCM Message received from: ${remoteMessage.from}")
 
         val data = remoteMessage.data

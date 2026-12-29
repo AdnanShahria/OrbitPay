@@ -422,6 +422,23 @@ export async function verifyPassword(
   }
 }
 
+const MAX_JWT_TOKEN_LENGTH = 2048;
+
+export interface VerifyJwtOptions {
+  /** Reject tokens without a numeric `exp` claim. Defaults to `false` for pre-deploy token compatibility. */
+  requireExp?: boolean;
+  /** Reject tokens without `iat`, `nbf`, and `jti` claims. */
+  requireStandardClaims?: boolean;
+  /** Expected `typ` payload claim (single string or allow-list). */
+  expectedTyp?: string | readonly string[];
+  /** Expected `aud` payload claim. */
+  expectedAud?: string;
+  /** Expected `iss` payload claim. */
+  expectedIss?: string;
+  /** Maximum permitted clock skew in seconds for `nbf`/`iat` checks (default: 30s). */
+  maxSkewSeconds?: number;
+}
+
 /**
  * Generates an HMAC-SHA256 JWT (header.payload.signature).
  */
@@ -440,21 +457,29 @@ export async function signJwt<T extends Record<string, unknown>>(
 }
 
 /**
- * Verifies an HMAC-SHA256 JWT in constant time and checks expiration (`exp` in Unix seconds).
+ * Verifies an HMAC-SHA256 JWT in constant time and enforces structural, header, and claim checks.
  */
 export async function verifyJwt<T extends Record<string, unknown>>(
   token: string,
-  secret: string
+  secret: string,
+  options: VerifyJwtOptions = {}
 ): Promise<T | null> {
   try {
+    if (!token || token.length > MAX_JWT_TOKEN_LENGTH) return null;
+
     const parts = token.split('.');
     if (parts.length !== 3) return null;
 
     const [encodedHeader, encodedPayload, encodedSig] = parts;
     if (!encodedHeader || !encodedPayload || !encodedSig) return null;
 
-    const header = JSON.parse(base64UrlDecode(encodedHeader)) as { alg?: string };
+    const header = JSON.parse(base64UrlDecode(encodedHeader)) as {
+      alg?: unknown;
+      crit?: unknown;
+    };
+    if (!header || typeof header !== 'object' || Array.isArray(header)) return null;
     if (header.alg !== 'HS256') return null;
+    if (header.crit !== undefined) return null;
 
     const signingInput = `${encodedHeader}.${encodedPayload}`;
     const key = await getHmacSha256Key(secret);
@@ -466,12 +491,63 @@ export async function verifyJwt<T extends Record<string, unknown>>(
       return null;
     }
 
-    const payload = JSON.parse(base64UrlDecode(encodedPayload)) as T & { exp?: number };
-    if (typeof payload.exp === 'number') {
-      const nowSeconds = Math.floor(Date.now() / 1000);
+    const payload = JSON.parse(base64UrlDecode(encodedPayload)) as T & {
+      exp?: unknown;
+      nbf?: unknown;
+      iat?: unknown;
+      jti?: unknown;
+      iss?: unknown;
+      aud?: unknown;
+      typ?: unknown;
+    };
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const maxSkew =
+      typeof options.maxSkewSeconds === 'number' && options.maxSkewSeconds >= 0
+        ? options.maxSkewSeconds
+        : 30;
+
+    if (options.requireExp || payload.exp !== undefined) {
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+        return null;
+      }
       if (nowSeconds >= payload.exp) {
         return null;
       }
+    }
+
+    if (options.requireStandardClaims) {
+      if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) return null;
+      if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf)) return null;
+      if (typeof payload.jti !== 'string' || payload.jti.trim().length < 6) return null;
+    }
+
+    if (payload.nbf !== undefined) {
+      if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf)) return null;
+      if (payload.nbf > nowSeconds + maxSkew) return null;
+    }
+
+    if (payload.iat !== undefined) {
+      if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) return null;
+      if (payload.iat > nowSeconds + maxSkew) return null;
+    }
+
+    if (options.expectedTyp !== undefined) {
+      const allowedTyps = Array.isArray(options.expectedTyp)
+        ? options.expectedTyp
+        : [options.expectedTyp];
+      if (typeof payload.typ !== 'string' || !allowedTyps.includes(payload.typ)) {
+        return null;
+      }
+    }
+
+    if (options.expectedAud !== undefined) {
+      if (payload.aud !== options.expectedAud) return null;
+    }
+
+    if (options.expectedIss !== undefined) {
+      if (payload.iss !== options.expectedIss) return null;
     }
 
     return payload;

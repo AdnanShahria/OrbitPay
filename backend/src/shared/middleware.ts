@@ -11,13 +11,32 @@ import {
   merchantDevices,
   adminUsers,
   adminSessions,
+  adminMerchantScopes,
+  impersonationSessions,
+  type AdminRole,
   type MerchantProjectRecord,
+  type MonitorAccessMode,
 } from '../db/schema';
-import { hashDeviceApiKey, hashSha256, timingSafeEqual, verifyJwt } from './crypto';
+import {
+  base64UrlDecode,
+  hashDeviceApiKey,
+  hashSha256,
+  timingSafeEqual,
+  verifyJwt,
+} from './crypto';
 import { AppError, ForbiddenError, UnauthorizedError } from './errors';
 import type { AppContextEnv, Env } from './types';
 
+export const ORBIT_JWT_ISSUER = 'orbit-payment-hub';
+export const ORBIT_MERCHANT_AUDIENCE = 'orbit-merchant-api';
+export const ORBIT_ADMIN_AUDIENCE = 'orbit-admin-api';
+export const ORBIT_MONITOR_AUDIENCE = 'orbit-monitor-api';
+
 export interface OrbitJwtClaims extends Record<string, unknown> {
+  typ?: 'ORBIT_MERCHANT_JWT' | string;
+  iss?: string;
+  aud?: string;
+  jti?: string;
   sub: string;
   merchantId: string;
   email: string;
@@ -25,43 +44,128 @@ export interface OrbitJwtClaims extends Record<string, unknown> {
   sid: string;
   deviceType: 'WEB' | 'ANDROID';
   iat: number;
+  nbf?: number;
   exp: number;
 }
 
 export interface OrbitAdminJwtClaims extends Record<string, unknown> {
   typ: 'ORBIT_ADMIN_JWT';
+  iss?: string;
+  aud?: string;
+  jti?: string;
   sub: string;
   email: string;
-  role: 'SUPER_ADMIN' | 'ADMIN_OPERATOR';
+  role: AdminRole;
   sid: string;
   authMethod: 'PASSWORD' | 'MASTER_KEY';
   iat: number;
+  nbf?: number;
   exp: number;
 }
 
-/**
- * Resolves the HMAC secret used to sign & verify Orbit JWTs.
- * Fails closed in production if no secret is configured.
- */
-export function resolveJwtSecret(env: Env): string {
-  const configured =
-    env.JWT_SECRET?.trim() ||
-    env.ENCRYPTION_PEPPER?.trim() ||
-    env.MASTER_ADMIN_KEY?.trim();
+export interface OrbitMonitorJwtClaims extends Record<string, unknown> {
+  typ: 'ORBIT_MONITOR_JWT';
+  iss: typeof ORBIT_JWT_ISSUER;
+  aud: typeof ORBIT_MONITOR_AUDIENCE;
+  jti: string;
+  sub: string;
+  adminEmail: string;
+  adminRole: AdminRole;
+  merchantId: string;
+  sid: string;
+  parentSid: string;
+  accessMode: MonitorAccessMode;
+  deviceType: 'WEB' | 'ANDROID';
+  iat: number;
+  nbf: number;
+  exp: number;
+  absExp: number;
+}
 
+/**
+ * Safely peeks the unverified `typ` claim of a 3-segment JWT solely to select
+ * the appropriate verification key/audience branch. Signature verification still
+ * enforces exact `typ` afterward.
+ */
+export function peekJwtTyp(token: string): string | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    const parsed = JSON.parse(base64UrlDecode(parts[1])) as { typ?: unknown };
+    return typeof parsed?.typ === 'string' ? parsed.typ : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the HMAC secret used for Merchant JWTs (`JWT_SECRET_MERCHANT`, falling back to
+ * legacy `JWT_SECRET` for zero-downtime compatibility). Fails closed in production.
+ */
+export function resolveMerchantJwtSecret(env: Env): string {
+  const configured = env.JWT_SECRET_MERCHANT?.trim() || env.JWT_SECRET?.trim();
   if (configured) {
     return configured;
   }
-
   if (env.ENVIRONMENT === 'production') {
     throw new AppError(
-      'JWT_SECRET (or ENCRYPTION_PEPPER / MASTER_ADMIN_KEY) is not configured in production',
+      'JWT_SECRET_MERCHANT (or JWT_SECRET) is not configured in production',
       500,
       'JWT_NOT_CONFIGURED'
     );
   }
-
   return 'orbit_dev_jwt_secret_2026';
+}
+
+/**
+ * Resolves the HMAC secret used for Admin JWTs (`JWT_SECRET_ADMIN`, falling back to
+ * legacy `JWT_SECRET` for zero-downtime compatibility). Fails closed in production.
+ */
+export function resolveAdminJwtSecret(env: Env): string {
+  const configured = env.JWT_SECRET_ADMIN?.trim() || env.JWT_SECRET?.trim();
+  if (configured) {
+    return configured;
+  }
+  if (env.ENVIRONMENT === 'production') {
+    throw new AppError(
+      'JWT_SECRET_ADMIN (or JWT_SECRET) is not configured in production',
+      500,
+      'JWT_NOT_CONFIGURED'
+    );
+  }
+  return 'orbit_dev_jwt_secret_2026';
+}
+
+/**
+ * Resolves the cryptographically domain-separated HMAC secret used exclusively for
+ * Monitor/Impersonation JWTs (`ORBIT_MONITOR_JWT`).
+ * Prefers `JWT_SECRET_IMPERSONATION`; otherwise derives a SHA-256 domain-separated key
+ * from `JWT_SECRET_ADMIN || JWT_SECRET` with `"orbit:monitor:jwt:v1:"` prefix.
+ */
+export async function resolveImpersonationJwtSecret(env: Env): Promise<string> {
+  const explicit = env.JWT_SECRET_IMPERSONATION?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const base = env.JWT_SECRET_ADMIN?.trim() || env.JWT_SECRET?.trim();
+  if (base) {
+    return hashSha256(`orbit:monitor:jwt:v1:${base}`);
+  }
+  if (env.ENVIRONMENT === 'production') {
+    throw new AppError(
+      'JWT_SECRET_IMPERSONATION (or JWT_SECRET_ADMIN / JWT_SECRET) is not configured in production',
+      500,
+      'JWT_NOT_CONFIGURED'
+    );
+  }
+  return hashSha256('orbit:monitor:jwt:v1:orbit_dev_jwt_secret_2026');
+}
+
+/**
+ * Backward-compatible alias resolving the merchant JWT signing secret.
+ */
+export function resolveJwtSecret(env: Env): string {
+  return resolveMerchantJwtSecret(env);
 }
 
 /**
@@ -116,9 +220,284 @@ export function safeWaitUntil(
   void guarded;
 }
 
+function normalizeRoutePath(rawPath: string): string {
+  if (!rawPath) return '/';
+  const collapsed = rawPath.replace(/\/{2,}/g, '/');
+  return collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
+}
+
+const MONITOR_ALWAYS_BLOCKED_EXACT = new Set([
+  '/api/v1/device/ingest',
+  '/api/v1/device/heartbeat',
+  '/api/v1/device/ws',
+  '/api/v1/merchants/settings',
+  '/api/v1/merchants/keys/rotate',
+  '/api/v1/merchants/webhook/test',
+  '/api/v1/payment-intents/backfill',
+  '/api/v1/orders/notify',
+  '/api/v1/auth/logout',
+]);
+
+const MONITOR_ALWAYS_BLOCKED_PATTERNS: readonly RegExp[] = [
+  /^\/api\/v1\/merchants\/setup-lock(\/|$)/,
+  /^\/api\/v1\/merchants\/webhooks\/[^/]+\/replay$/,
+];
+
+const MONITOR_READ_ALLOW_PATTERNS: readonly RegExp[] = [
+  /^\/api\/v1\/device\/(stats|devices|transactions|queue|sync|orders|preflight)$/,
+  /^\/api\/v1\/orders(\/[^/]+)?$/,
+  /^\/api\/v1\/transactions(\/queue)?$/,
+  /^\/api\/v1\/payment-intents(\/[^/]+)?$/,
+  /^\/api\/v1\/wallets(\/.*)?$/,
+  /^\/api\/v1\/projects(\/[^/]+)?$/,
+  /^\/api\/v1\/payment-links(\/[^/]+)?$/,
+  /^\/api\/v1\/merchants\/profile$/,
+  /^\/api\/v1\/auth\/me$/,
+  /^\/api\/v1\/realtime\/(stream|ws)$/,
+];
+
+const MONITOR_SUPPORT_POST_ALLOW_PATTERNS: readonly RegExp[] = [
+  /^\/api\/v1\/payments\/[^/]+\/(resolve|action)$/,
+  /^\/api\/v1\/transactions\/manual-match$/,
+  /^\/api\/v1\/device\/manual-match$/,
+  /^\/api\/v1\/orders\/[^/]+\/action$/,
+  /^\/api\/v1\/device\/orders\/[^/]+\/action$/,
+  /^\/api\/v1\/device\/preflight\/check$/,
+];
+
 /**
- * Verifies a 3-segment Bearer JWT, ensures the auth_sessions row is active and unrevoked,
- * and loads the active merchant + user context onto Hono variables.
+ * Deny-by-default route guard for `ORBIT_MONITOR_JWT` impersonation sessions.
+ * Deliberately ignores `X-HTTP-Method-Override` and evaluates strictly against the
+ * real HTTP method and normalized request path.
+ */
+export function assertImpersonationRouteAllowed(
+  rawMethod: string,
+  rawPath: string,
+  accessMode: MonitorAccessMode
+): void {
+  const method = rawMethod.toUpperCase();
+  const path = normalizeRoutePath(rawPath);
+
+  if (method === 'OPTIONS') {
+    return;
+  }
+
+  // Hard-blocked routes (forbidden even in SUPPORT mode)
+  if (MONITOR_ALWAYS_BLOCKED_EXACT.has(path)) {
+    throw new ForbiddenError(
+      'This endpoint is strictly blocked in Monitor Mode',
+      'MONITOR_ROUTE_FORBIDDEN'
+    );
+  }
+  if (MONITOR_ALWAYS_BLOCKED_PATTERNS.some((re) => re.test(path))) {
+    throw new ForbiddenError(
+      'This endpoint is strictly blocked in Monitor Mode',
+      'MONITOR_ROUTE_FORBIDDEN'
+    );
+  }
+  if (method === 'DELETE' && /^\/api\/v1\/device\/devices\/[^/]+$/.test(path)) {
+    throw new ForbiddenError(
+      'Device revocation is forbidden in Monitor Mode',
+      'MONITOR_ROUTE_FORBIDDEN'
+    );
+  }
+
+  const isMutating = method !== 'GET' && method !== 'HEAD';
+  if (isMutating) {
+    if (
+      /^\/api\/v1\/(wallets|projects|payment-links)(\/|$)/.test(path) ||
+      (method === 'POST' && path === '/api/v1/payment-intents')
+    ) {
+      throw new ForbiddenError(
+        'Mutating merchant configuration is forbidden in Monitor Mode',
+        'READ_ONLY_MONITOR_MODE'
+      );
+    }
+  }
+
+  // Realtime ticket issuance is allowed in both READ_ONLY and SUPPORT modes
+  if (method === 'POST' && path === '/api/v1/realtime/ticket') {
+    return;
+  }
+
+  // Safe GET/HEAD allow-list
+  if (!isMutating && MONITOR_READ_ALLOW_PATTERNS.some((re) => re.test(path))) {
+    return;
+  }
+
+  // Explicit audited POST allow-list in SUPPORT mode
+  if (
+    accessMode === 'SUPPORT' &&
+    method === 'POST' &&
+    MONITOR_SUPPORT_POST_ALLOW_PATTERNS.some((re) => re.test(path))
+  ) {
+    return;
+  }
+
+  throw new ForbiddenError(
+    accessMode === 'READ_ONLY'
+      ? 'Action blocked: active Monitor Mode session is READ_ONLY'
+      : 'Action blocked: endpoint is not allowed in Monitor Mode',
+    'READ_ONLY_MONITOR_MODE'
+  );
+}
+
+/**
+ * Verifies an `ORBIT_MONITOR_JWT` token with strict claim checks, runs a single D1 JOIN
+ * validating `impersonation_sessions` + parent `admin_sessions` + live `admin_users` +
+ * active `merchants` + `admin_merchant_scopes` (for SUPPORT_MONITOR), and optionally
+ * enforces the deny-by-default route allow-list.
+ */
+export async function authenticateMonitorJwt(
+  c: Context<AppContextEnv>,
+  db: AppDb,
+  token: string,
+  merchantIdHeader?: string,
+  options?: { skipRouteGuard?: boolean }
+): Promise<OrbitMonitorJwtClaims> {
+  await ensureRuntimeSchema(db);
+
+  const secret = await resolveImpersonationJwtSecret(c.env);
+  const claims = await verifyJwt<OrbitMonitorJwtClaims>(token, secret, {
+    requireExp: true,
+    requireStandardClaims: true,
+    expectedTyp: 'ORBIT_MONITOR_JWT',
+    expectedAud: ORBIT_MONITOR_AUDIENCE,
+    expectedIss: ORBIT_JWT_ISSUER,
+    maxSkewSeconds: 30,
+  });
+
+  if (
+    !claims ||
+    !claims.sid ||
+    !claims.parentSid ||
+    !claims.sub ||
+    !claims.merchantId ||
+    (claims.accessMode !== 'READ_ONLY' && claims.accessMode !== 'SUPPORT')
+  ) {
+    throw new UnauthorizedError('Invalid or expired Monitor Mode JWT token');
+  }
+
+  if (merchantIdHeader && merchantIdHeader !== claims.merchantId) {
+    throw new ForbiddenError('Impersonation token merchant mismatch');
+  }
+
+  const now = new Date();
+  const rows = await db
+    .select({
+      impId: impersonationSessions.id,
+      parentSid: impersonationSessions.parentAdminSessionId,
+      impAdminUserId: impersonationSessions.adminUserId,
+      impMerchantId: impersonationSessions.targetMerchantId,
+      impAccessMode: impersonationSessions.accessMode,
+      impDeviceType: impersonationSessions.deviceType,
+      impExpiresAt: impersonationSessions.expiresAt,
+      impAbsoluteExpiresAt: impersonationSessions.absoluteExpiresAt,
+      parentAuthMethod: adminSessions.authMethod,
+      parentRole: adminSessions.role,
+      parentEmail: adminSessions.adminEmail,
+      adminUserId: adminUsers.id,
+      adminUserEmail: adminUsers.email,
+      adminUserRole: adminUsers.role,
+      adminUserActive: adminUsers.isActive,
+      scopeMerchantId: adminMerchantScopes.merchantId,
+      scopeCanResolve: adminMerchantScopes.canResolvePayments,
+      merchant: merchants,
+    })
+    .from(impersonationSessions)
+    .innerJoin(
+      adminSessions,
+      and(
+        eq(adminSessions.id, impersonationSessions.parentAdminSessionId),
+        isNull(adminSessions.revokedAt),
+        gt(adminSessions.expiresAt, now)
+      )
+    )
+    .innerJoin(
+      merchants,
+      and(eq(merchants.id, impersonationSessions.targetMerchantId), eq(merchants.isActive, true))
+    )
+    .leftJoin(adminUsers, eq(adminUsers.id, impersonationSessions.adminUserId))
+    .leftJoin(
+      adminMerchantScopes,
+      and(
+        eq(adminMerchantScopes.adminUserId, impersonationSessions.adminUserId),
+        eq(adminMerchantScopes.merchantId, impersonationSessions.targetMerchantId)
+      )
+    )
+    .where(
+      and(
+        eq(impersonationSessions.id, claims.sid),
+        eq(impersonationSessions.parentAdminSessionId, claims.parentSid),
+        eq(impersonationSessions.targetMerchantId, claims.merchantId),
+        isNull(impersonationSessions.revokedAt),
+        gt(impersonationSessions.expiresAt, now),
+        gt(impersonationSessions.absoluteExpiresAt, now)
+      )
+    )
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) {
+    throw new UnauthorizedError('Impersonation session revoked, expired, or parent admin session ended');
+  }
+
+  // Enforce live admin user active state for password-based sessions
+  if (row.parentAuthMethod === 'PASSWORD' && row.impAdminUserId !== 'master_admin') {
+    if (!row.adminUserId || !row.adminUserActive) {
+      throw new UnauthorizedError('Admin account is inactive or no longer exists');
+    }
+  }
+
+  const liveRole: AdminRole =
+    row.parentAuthMethod === 'PASSWORD' && row.adminUserRole
+      ? row.adminUserRole
+      : row.parentRole;
+
+  if (liveRole === 'SUPPORT_MONITOR') {
+    if (!row.scopeMerchantId) {
+      throw new ForbiddenError('Support Monitor no longer has scope access to this merchant');
+    }
+    if (row.impAccessMode === 'SUPPORT' && !row.scopeCanResolve) {
+      throw new ForbiddenError(
+        'Support Monitor no longer has payment resolution permission for this merchant'
+      );
+    }
+  }
+
+  const effectiveAccessMode: MonitorAccessMode =
+    row.impAccessMode === 'SUPPORT' && claims.accessMode === 'SUPPORT'
+      ? 'SUPPORT'
+      : 'READ_ONLY';
+
+  if (!options?.skipRouteGuard) {
+    assertImpersonationRouteAllowed(c.req.method, c.req.path, effectiveAccessMode);
+  }
+
+  const effectiveEmail = row.adminUserEmail || row.parentEmail || claims.adminEmail;
+
+  c.set('merchant', row.merchant);
+  c.set('merchantId', row.merchant.id);
+  c.set('authType', 'impersonation');
+  c.set('impersonation', {
+    sessionId: row.impId,
+    parentAdminSessionId: row.parentSid,
+    adminUserId: row.impAdminUserId,
+    adminEmail: effectiveEmail,
+    adminRole: liveRole,
+    targetMerchantId: row.impMerchantId,
+    accessMode: effectiveAccessMode,
+    deviceType: row.impDeviceType,
+    expiresAt: row.impExpiresAt,
+    absoluteExpiresAt: row.impAbsoluteExpiresAt,
+  });
+
+  return claims;
+}
+
+/**
+ * Verifies a 3-segment Bearer JWT, routing `ORBIT_MONITOR_JWT` to the dedicated
+ * impersonation verifier and rejecting `ORBIT_ADMIN_JWT` tokens on merchant routes.
  */
 export async function authenticateJwtSession(
   c: Context<AppContextEnv>,
@@ -126,9 +505,23 @@ export async function authenticateJwtSession(
   token: string,
   merchantIdHeader?: string
 ): Promise<void> {
-  const claims = await verifyJwt<OrbitJwtClaims>(token, resolveJwtSecret(c.env));
+  const tokenTyp = peekJwtTyp(token);
+  if (tokenTyp === 'ORBIT_MONITOR_JWT') {
+    await authenticateMonitorJwt(c, db, token, merchantIdHeader);
+    return;
+  }
+  if (tokenTyp === 'ORBIT_ADMIN_JWT') {
+    throw new UnauthorizedError('Admin tokens cannot be used directly on merchant endpoints; impersonate a project first');
+  }
+
+  const claims = await verifyJwt<OrbitJwtClaims>(token, resolveMerchantJwtSecret(c.env), {
+    maxSkewSeconds: 30,
+  });
   if (!claims || !claims.sub || !claims.merchantId || !claims.sid) {
     throw new UnauthorizedError('Invalid or expired JWT token');
+  }
+  if (claims.typ && claims.typ !== 'ORBIT_MERCHANT_JWT') {
+    throw new UnauthorizedError('Unsupported JWT token type');
   }
 
   if (merchantIdHeader && merchantIdHeader !== claims.merchantId) {
@@ -422,14 +815,10 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
   if (bearerToken && bearerToken.split('.').length === 3) {
     await authenticateJwtSession(c, db, bearerToken, merchantIdHeader);
     const merchant = c.get('merchant')!;
+    const isImpersonation = c.get('authType') === 'impersonation';
     const pendingUpdates: Promise<unknown>[] = [];
 
-    if (isLastSeenStale(merchant.lastSeenAt, now)) {
-      pendingUpdates.push(
-        db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id))
-      );
-    }
-
+    // Validate X-Device-Key strictly whenever supplied (even alongside a valid Bearer JWT)
     if (deviceKey) {
       const pepper = c.env.ENCRYPTION_PEPPER || '';
       const keyHash = await hashDeviceApiKey(deviceKey, pepper);
@@ -447,7 +836,7 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
 
       if (deviceRows[0]) {
         c.set('deviceId', deviceRows[0].id);
-        if (isLastSeenStale(deviceRows[0].lastSeenAt, now)) {
+        if (!isImpersonation && isLastSeenStale(deviceRows[0].lastSeenAt, now)) {
           pendingUpdates.push(
             db
               .update(merchantDevices)
@@ -455,7 +844,20 @@ export const authDeviceMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
               .where(eq(merchantDevices.id, deviceRows[0].id))
           );
         }
+      } else {
+        // Check legacy merchants.device_api_key_hash for backward compatibility
+        const legacyMatches = timingSafeEqual(keyHash, merchant.deviceApiKeyHash);
+        if (!legacyMatches) {
+          throw new UnauthorizedError('Invalid or revoked device API key');
+        }
       }
+    }
+
+    // Never stamp fake online presence during Monitor Mode impersonation
+    if (!isImpersonation && isLastSeenStale(merchant.lastSeenAt, now)) {
+      pendingUpdates.push(
+        db.update(merchants).set({ lastSeenAt: now }).where(eq(merchants.id, merchant.id))
+      );
     }
 
     if (pendingUpdates.length > 0) {
@@ -570,6 +972,9 @@ export const authMerchantOrDeviceMiddleware: MiddlewareHandler<AppContextEnv> = 
 export const requireOwnerRoleMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) => {
   const role = c.get('userRole');
   const authType = c.get('authType');
+  if (authType === 'impersonation') {
+    throw new ForbiddenError('Monitor Mode impersonation sessions cannot perform owner-level actions');
+  }
   if (role === 'MERCHANT_STAFF') {
     throw new ForbiddenError('Merchant owner role required for this action');
   }
@@ -594,7 +999,8 @@ export const requireMerchantWideScopeMiddleware: MiddlewareHandler<AppContextEnv
 
 /**
  * Verifies a 3-segment Master Admin Bearer JWT (`ORBIT_ADMIN_JWT`), ensures the
- * `admin_sessions` row is active and unrevoked, and populates Admin context variables.
+ * `admin_sessions` row is active and unrevoked, loads live `admin_users.role` &
+ * `isActive` from D1, and populates Admin context variables.
  */
 export async function authenticateAdminJwt(
   c: Context<AppContextEnv>,
@@ -603,7 +1009,10 @@ export async function authenticateAdminJwt(
 ): Promise<OrbitAdminJwtClaims> {
   await ensureRuntimeSchema(db);
 
-  const claims = await verifyJwt<OrbitAdminJwtClaims>(token, resolveJwtSecret(c.env));
+  const claims = await verifyJwt<OrbitAdminJwtClaims>(token, resolveAdminJwtSecret(c.env), {
+    expectedTyp: 'ORBIT_ADMIN_JWT',
+    maxSkewSeconds: 30,
+  });
   if (!claims || claims.typ !== 'ORBIT_ADMIN_JWT' || !claims.sid || !claims.sub) {
     throw new UnauthorizedError('Invalid or expired Admin JWT token');
   }
@@ -626,22 +1035,33 @@ export async function authenticateAdminJwt(
     throw new UnauthorizedError('Admin session revoked or expired');
   }
 
+  let liveRole: AdminRole = session.role;
+  let liveEmail = session.adminEmail || claims.email;
+
   if (claims.authMethod === 'PASSWORD' && claims.sub !== 'master_admin') {
     const userRes = await db
-      .select({ id: adminUsers.id, email: adminUsers.email, role: adminUsers.role })
+      .select({
+        id: adminUsers.id,
+        email: adminUsers.email,
+        role: adminUsers.role,
+        isActive: adminUsers.isActive,
+      })
       .from(adminUsers)
       .where(and(eq(adminUsers.id, claims.sub), eq(adminUsers.isActive, true)))
       .limit(1);
 
-    if (!userRes[0]) {
+    const liveUser = userRes[0];
+    if (!liveUser) {
       throw new UnauthorizedError('Admin account is inactive or not found');
     }
+    liveRole = liveUser.role;
+    liveEmail = liveUser.email;
   }
 
   c.set('adminUserId', claims.sub);
   c.set('adminSessionId', session.id);
-  c.set('adminRole', session.role);
-  c.set('adminEmail', session.adminEmail || claims.email);
+  c.set('adminRole', liveRole);
+  c.set('adminEmail', liveEmail);
   c.set('adminAuthMethod', 'jwt');
 
   return claims;
@@ -694,6 +1114,21 @@ export const requireSuperAdminMiddleware: MiddlewareHandler<AppContextEnv> = asy
     return;
   }
   throw new ForbiddenError('Super Admin role required for this action');
+};
+
+/**
+ * Blocks read-only `SUPPORT_MONITOR` accounts from mutating or viewing sensitive hub
+ * administration endpoints (credentials, key rotation, wallets, settings, users, releases, etc.).
+ */
+export const requireAdminWriteMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) => {
+  const role = c.get('adminRole');
+  if (role === 'SUPPORT_MONITOR') {
+    throw new ForbiddenError(
+      'Support Monitor role is not authorized to access or modify this admin resource',
+      'ADMIN_WRITE_FORBIDDEN'
+    );
+  }
+  await next();
 };
 
 /**

@@ -49,6 +49,8 @@ object SilentWatchdogScheduler {
 
     fun requestNotificationListenerRebind(context: Context) {
         val appContext = context.applicationContext
+        val prefs = runCatching { PreferencesManager(appContext) }.getOrNull()
+        if (prefs?.isMonitorMode == true) return
         runCatching {
             val enabled = NotificationManagerCompat
                 .getEnabledListenerPackages(appContext)
@@ -87,7 +89,7 @@ object SilentWatchdogScheduler {
     ) {
         val appContext = context.applicationContext
         val prefs = runCatching { PreferencesManager(appContext) }.getOrNull() ?: return
-        if (!prefs.isLoggedIn()) {
+        if (!prefs.isLoggedIn() || prefs.isMonitorMode) {
             cancel(appContext)
             return
         }

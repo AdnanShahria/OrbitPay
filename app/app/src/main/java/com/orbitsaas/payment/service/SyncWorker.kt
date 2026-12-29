@@ -43,6 +43,10 @@ class SyncWorker(
     private val apiClient = OrbitApiClient(preferencesManager)
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (preferencesManager.isMonitorMode) {
+            Log.d(TAG, "Monitor Mode active; skipping background device sync.")
+            return@withContext Result.success()
+        }
         if (!preferencesManager.isLoggedIn()) {
             Log.w(TAG, "Device not signed in or configured. Skipping sync.")
             return@withContext Result.success()
@@ -184,6 +188,9 @@ class SyncWorker(
             preferencesManager: PreferencesManager,
             apiClient: OrbitApiClient
         ): kotlin.Result<Unit> {
+            if (preferencesManager.isMonitorMode) {
+                return kotlin.Result.success(Unit)
+            }
             val appContext = context.applicationContext
             val batteryStatus = appContext.registerReceiver(
                 null,
@@ -240,6 +247,8 @@ class SyncWorker(
          * Enqueues an immediate one-time sync with network constraint.
          */
         fun enqueueImmediateSync(context: Context) {
+            val prefs = runCatching { PreferencesManager(context.applicationContext) }.getOrNull()
+            if (prefs?.isMonitorMode == true) return
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()

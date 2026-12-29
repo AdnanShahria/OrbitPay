@@ -25,7 +25,8 @@ class PackageReplacedReceiver : BroadcastReceiver() {
 
         val prefs = runCatching { PreferencesManager(appContext) }.getOrNull() ?: return
         prefs.clearPendingInstall()
-        if (!prefs.isLoggedIn()) {
+        if (!prefs.isLoggedIn() || prefs.isMonitorMode) {
+            SilentWatchdogScheduler.cancel(appContext)
             StickyForegroundService.cancelForegroundNotification(appContext)
             return
         }

@@ -1,5 +1,12 @@
 package com.orbitsaas.payment.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -85,6 +92,7 @@ import com.orbitsaas.payment.data.local.SmsEntity
 import com.orbitsaas.payment.data.remote.MerchantOrderDto
 import com.orbitsaas.payment.data.remote.PaymentIntentDto
 import com.orbitsaas.payment.data.remote.WalletRotationDto
+import com.orbitsaas.payment.ui.components.ActiveMerchantPill
 import com.orbitsaas.payment.ui.components.ApproveIntentDialog
 import com.orbitsaas.payment.ui.components.FeedDateSortFilterBar
 import com.orbitsaas.payment.ui.components.FeedFilterState
@@ -95,8 +103,11 @@ import com.orbitsaas.payment.ui.components.OrbitSnackbarHost
 import com.orbitsaas.payment.ui.components.PaymentIntentCard
 import com.orbitsaas.payment.ui.components.ProjectTagChip
 import com.orbitsaas.payment.ui.components.ProviderDot
+import com.orbitsaas.payment.ui.components.ReadOnlyMonitorNotice
 import com.orbitsaas.payment.ui.components.RejectIntentDialog
+import com.orbitsaas.payment.ui.components.SupportResolveSheet
 import com.orbitsaas.payment.ui.components.TriggerTimeBadge
+import com.orbitsaas.payment.ui.components.rememberReducedMotion
 import com.orbitsaas.payment.ui.components.filterAndSortFeedItems
 import com.orbitsaas.payment.ui.components.formatBusinessIntentTitle
 import com.orbitsaas.payment.ui.components.formatBusinessOrderHeadline
@@ -138,9 +149,11 @@ fun DashboardScreen(
     onRefreshIntents: () -> Unit = {},
     onClearFocusedIntent: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
-    onSearchClick: () -> Unit = {}
+    onSearchClick: () -> Unit = {},
+    onSwitchMerchantClick: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val reducedMotion = rememberReducedMotion()
     var selectedFeedTab by rememberSaveable { mutableIntStateOf(0) }
     val (feedFilter, setFeedFilter) = rememberFeedFilterState()
     val filteredIntents = remember(state.paymentIntents, feedFilter) {
@@ -154,10 +167,26 @@ fun DashboardScreen(
     }
     var pendingApproveIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
     var pendingRejectIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
+    var supportResolveIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
 
     var inspectedIntent by remember { mutableStateOf<PaymentIntentDto?>(null) }
     var inspectedOrder by remember { mutableStateOf<MerchantOrderDto?>(null) }
     var inspectedSms by remember { mutableStateOf<SmsEntity?>(null) }
+
+    val activeMonitorMerchant = remember(state.monitorMerchants, state.impersonatedMerchantId) {
+        state.monitorMerchants.firstOrNull { it.id == state.impersonatedMerchantId }
+    }
+    val isReadOnlyMonitor = state.isMonitorMode &&
+        !state.activeMonitorAccessMode.equals("SUPPORT", ignoreCase = true)
+
+    LaunchedEffect(state.impersonatedMerchantId) {
+        if (state.isMonitorMode) {
+            inspectedIntent = null
+            inspectedOrder = null
+            inspectedSms = null
+            supportResolveIntent = null
+        }
+    }
 
     LaunchedEffect(state.focusedPaymentIntentId, state.paymentIntents) {
         val focusedId = state.focusedPaymentIntentId
@@ -198,7 +227,9 @@ fun DashboardScreen(
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenDiagnostics)
+                            .clickable(
+                                onClick = if (state.isMonitorMode) onSwitchMerchantClick else onOpenDiagnostics
+                            )
                             .padding(vertical = 2.dp, horizontal = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -283,6 +314,18 @@ fun DashboardScreen(
         snackbarHost = { OrbitSnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
+        AnimatedContent(
+            targetState = if (state.isMonitorMode) state.impersonatedMerchantId else "__merchant__",
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.98f, animationSpec = tween(180))) togetherWith
+                        fadeOut(tween(120))
+                }
+            },
+            label = "dashboard_merchant_switch"
+        ) { _ ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -291,6 +334,18 @@ fun DashboardScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (state.isMonitorMode) {
+                item {
+                    ActiveMerchantPill(
+                        storeName = state.impersonatedMerchantName,
+                        stuckCount = activeMonitorMerchant?.stuckCount ?: 0,
+                        isOnline = activeMonitorMerchant?.isOnline ?: state.isOnline,
+                        onClick = onSwitchMerchantClick,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
             // 0. Quick Global Search Bar + Language Toggle (right below Settings button)
             item {
                 val context = LocalContext.current
@@ -480,6 +535,7 @@ fun DashboardScreen(
                 }
             }
         }
+        }
     }
 
     // Payment Intent Inspector Sheet (preserves Approve/Reject/Correction, Dynamic Actions, Receipt & Admin links)
@@ -517,6 +573,11 @@ fun DashboardScreen(
                     },
                     onDynamicActionClick = { action ->
                         onTriggerIntentAction(intent.id, action.id, action.label)
+                    },
+                    isMonitorMode = state.isMonitorMode,
+                    monitorAccessMode = state.activeMonitorAccessMode,
+                    onSupportResolveClick = {
+                        supportResolveIntent = intent
                     }
                 )
             }
@@ -534,6 +595,7 @@ fun DashboardScreen(
             OrderDetailSheetContent(
                 order = order,
                 isActionInProgress = state.actionInProgressOrderId == order.externalOrderId,
+                isReadOnlyMonitor = isReadOnlyMonitor,
                 onActionClick = { action ->
                     onOrderAction(order.externalOrderId, action)
                 }
@@ -581,6 +643,35 @@ fun DashboardScreen(
                     isUnverify
                 )
                 pendingRejectIntent = null
+            }
+        )
+    }
+
+    supportResolveIntent?.let { intent ->
+        val expected = intent.baseAmount.takeIf { it > 0.0 } ?: intent.uniqueAmount.takeIf { it > 0.0 }
+        val received = intent.paidAmount
+        val delta = if (expected != null && received != null) received - expected else null
+        val isCorrectionReject = intent.status.equals("REJECTED", ignoreCase = true)
+        val isUnverify = intent.status.equals("VERIFIED", ignoreCase = true)
+        SupportResolveSheet(
+            intentId = intent.id,
+            expectedAmount = expected,
+            receivedAmount = received,
+            deltaBdt = delta,
+            onDismiss = { supportResolveIntent = null },
+            onConfirmApprove = { reason ->
+                onResolveIntent(intent.id, "APPROVE", intent.stateVersion, reason, isCorrectionReject)
+                supportResolveIntent = null
+            },
+            onConfirmReject = { reason ->
+                onResolveIntent(
+                    intent.id,
+                    if (isUnverify) "UNVERIFY" else "REJECT",
+                    intent.stateVersion,
+                    reason,
+                    isUnverify
+                )
+                supportResolveIntent = null
             }
         )
     }
@@ -1502,7 +1593,8 @@ private fun CompactStatusChip(
 private fun OrderDetailSheetContent(
     order: MerchantOrderDto,
     isActionInProgress: Boolean,
-    onActionClick: (String) -> Unit
+    onActionClick: (String) -> Unit,
+    isReadOnlyMonitor: Boolean = false
 ) {
     val context = LocalContext.current
     val normalizedOrderStatus = order.orderStatus.uppercase(Locale.US)
@@ -1650,7 +1742,9 @@ private fun OrderDetailSheetContent(
         }
 
         val isTerminal = normalizedOrderStatus in setOf("CANCELLED", "DELIVERED", "COMPLETED")
-        if (!isTerminal) {
+        if (!isTerminal && isReadOnlyMonitor) {
+            ReadOnlyMonitorNotice()
+        } else if (!isTerminal) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

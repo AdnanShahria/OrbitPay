@@ -600,8 +600,11 @@ export type ConsumedTrxIdRecord = typeof consumedTrxIds.$inferSelect;
 export type NewConsumedTrxId = typeof consumedTrxIds.$inferInsert;
 
 // 19. Master Admin Users, Sessions & Audit Logs
-export const ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN_OPERATOR'] as const;
+export const ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'SUPPORT_MONITOR'] as const;
 export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+export const MONITOR_ACCESS_MODES = ['READ_ONLY', 'SUPPORT'] as const;
+export type MonitorAccessMode = (typeof MONITOR_ACCESS_MODES)[number];
 
 export const ADMIN_AUTH_METHODS = ['PASSWORD', 'MASTER_KEY'] as const;
 export type AdminAuthMethod = (typeof ADMIN_AUTH_METHODS)[number];
@@ -626,6 +629,8 @@ export const adminSessions = sqliteTable('admin_sessions', {
   adminEmail: text('admin_email'),
   authMethod: text('auth_method', { enum: ADMIN_AUTH_METHODS }).notNull(),
   role: text('role', { enum: ADMIN_ROLES }).notNull(),
+  deviceType: text('device_type', { enum: DEVICE_TYPES }).default('WEB').notNull(),
+  deviceName: text('device_name'),
   ipAddress: text('ip_address'),
   userAgent: text('user_agent'),
   lastSeenAt: integer('last_seen_at', { mode: 'timestamp' }),
@@ -635,6 +640,35 @@ export const adminSessions = sqliteTable('admin_sessions', {
 }, (table) => ({
   activeIdx: index('idx_admin_sessions_active').on(table.revokedAt, table.expiresAt),
   userIdx: index('idx_admin_sessions_user').on(table.adminUserId),
+}));
+
+export const adminMerchantScopes = sqliteTable('admin_merchant_scopes', {
+  adminUserId: text('admin_user_id').notNull().references(() => adminUsers.id),
+  merchantId: text('merchant_id').notNull().references(() => merchants.id),
+  canResolvePayments: integer('can_resolve_payments', { mode: 'boolean' }).default(false).notNull(),
+  createdByAdminId: text('created_by_admin_id'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.adminUserId, table.merchantId] }),
+  merchantIdx: index('idx_admin_merchant_scopes_merchant').on(table.merchantId),
+}));
+
+export const impersonationSessions = sqliteTable('impersonation_sessions', {
+  id: text('id').primaryKey(), // imp_xxxx
+  parentAdminSessionId: text('parent_admin_session_id').notNull().references(() => adminSessions.id),
+  adminUserId: text('admin_user_id').notNull(),
+  targetMerchantId: text('target_merchant_id').notNull().references(() => merchants.id),
+  accessMode: text('access_mode', { enum: MONITOR_ACCESS_MODES }).default('READ_ONLY').notNull(),
+  deviceType: text('device_type', { enum: DEVICE_TYPES }).default('WEB').notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+  absoluteExpiresAt: integer('absolute_expires_at', { mode: 'timestamp' }).notNull(),
+  revokedAt: integer('revoked_at', { mode: 'timestamp' }),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
+}, (table) => ({
+  parentIdx: index('idx_impersonation_parent').on(table.parentAdminSessionId, table.revokedAt),
+  merchantIdx: index('idx_impersonation_merchant').on(table.targetMerchantId, table.revokedAt),
 }));
 
 export const adminAuditLogs = sqliteTable('admin_audit_logs', {
@@ -661,6 +695,12 @@ export type NewAdminSession = typeof adminSessions.$inferInsert;
 
 export type AdminAuditLogRecord = typeof adminAuditLogs.$inferSelect;
 export type NewAdminAuditLog = typeof adminAuditLogs.$inferInsert;
+
+export type AdminMerchantScopeRecord = typeof adminMerchantScopes.$inferSelect;
+export type NewAdminMerchantScope = typeof adminMerchantScopes.$inferInsert;
+
+export type ImpersonationSessionRecord = typeof impersonationSessions.$inferSelect;
+export type NewImpersonationSession = typeof impersonationSessions.$inferInsert;
 
 // 20. Platform-Wide Public & Admin-Managed Settings (WhatsApp Support, Marketing CTA)
 export const platformSettings = sqliteTable('platform_settings', {

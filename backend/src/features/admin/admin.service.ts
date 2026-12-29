@@ -2,6 +2,7 @@ import { eq, desc, sql, and, isNull, asc, inArray } from 'drizzle-orm';
 import { ensureRuntimeSchema } from '../../db/bootstrap';
 import type { AppDb } from '../../db/client';
 import {
+  adminMerchantScopes,
   merchants,
   merchantProjects,
   merchantProjectWallets,
@@ -20,8 +21,10 @@ import {
   otpCodes,
   mediaAssets,
   type AccountMode,
+  type AdminRole,
   type MerchantRecord,
   type MfsProvider,
+  type MonitorAccessMode,
   type VerificationMode,
 } from '../../db/schema';
 import {
@@ -45,6 +48,7 @@ import {
 import { getMerchantPushHubStatus } from '../../router/push-hub';
 import type { Env } from '../../shared/types';
 import { formatPaymentIntentView } from '../payments/payments.service';
+import { buildEscalationSummary, type EscalationSummary } from '../payments/verification.engine';
 import { listMerchantProjects } from '../projects/projects.service';
 import { getWalletsOverview } from '../wallets/wallets.service';
 import { recordAdminAudit, type AdminActor } from './admin-auth.service';
@@ -88,6 +92,10 @@ export interface AdminProjectSummary {
   totalVolume: number;
   verifiedCount: number;
   unclaimedCount: number;
+  manualReviewCount: number;
+  waitingCount: number;
+  stuckCount: number;
+  accessModeAllowed: MonitorAccessMode;
 }
 
 export interface AdminOverviewStats {
@@ -179,9 +187,69 @@ export async function getAdminOverview(db: AppDb): Promise<AdminOverviewStats> {
 
 /**
  * Returns all connected client projects with per-tenant telemetry.
+ * For `SUPPORT_MONITOR`, filters strictly to `admin_merchant_scopes` and redacts `webhookSecret`.
+ * Uses 1 grouped SQL query for `manualReviewCount`, `waitingCount`, and `stuckCount`.
  */
-export async function getAdminProjects(db: AppDb, env?: Env): Promise<AdminProjectSummary[]> {
-  const allMerchants = await db.select().from(merchants).orderBy(desc(merchants.createdAt));
+export async function getAdminProjects(
+  db: AppDb,
+  env?: Env,
+  viewer?: { adminUserId?: string; adminRole?: AdminRole | string }
+): Promise<AdminProjectSummary[]> {
+  await ensureRuntimeSchema(db);
+  const isSupportMonitor = viewer?.adminRole === 'SUPPORT_MONITOR';
+  const scopeByMerchant = new Map<string, boolean>();
+
+  if (isSupportMonitor) {
+    if (!viewer?.adminUserId) return [];
+    const scopes = await db
+      .select({
+        merchantId: adminMerchantScopes.merchantId,
+        canResolvePayments: adminMerchantScopes.canResolvePayments,
+      })
+      .from(adminMerchantScopes)
+      .where(eq(adminMerchantScopes.adminUserId, viewer.adminUserId));
+
+    if (scopes.length === 0) return [];
+    for (const s of scopes) {
+      scopeByMerchant.set(s.merchantId, Boolean(s.canResolvePayments));
+    }
+  }
+
+  const allMerchants = isSupportMonitor
+    ? await db
+        .select()
+        .from(merchants)
+        .where(inArray(merchants.id, Array.from(scopeByMerchant.keys())))
+        .orderBy(desc(merchants.createdAt))
+    : await db.select().from(merchants).orderBy(desc(merchants.createdAt));
+
+  if (allMerchants.length === 0) return [];
+
+  // Single grouped SQL query across all returned merchants for stuck payment counts
+  const merchantIds = allMerchants.map((m) => m.id);
+  const stuckCountsRows = await db
+    .select({
+      merchantId: paymentIntents.merchantId,
+      manualReviewCount: sql<number>`sum(case when ${paymentIntents.status} = 'MANUAL_REVIEW_REQUIRED' then 1 else 0 end)`,
+      waitingCount: sql<number>`sum(case when ${paymentIntents.status} = 'WAITING_FOR_SMS' then 1 else 0 end)`,
+    })
+    .from(paymentIntents)
+    .where(
+      and(
+        inArray(paymentIntents.merchantId, merchantIds),
+        inArray(paymentIntents.status, ['MANUAL_REVIEW_REQUIRED', 'WAITING_FOR_SMS'])
+      )
+    )
+    .groupBy(paymentIntents.merchantId);
+
+  const stuckMap = new Map<string, { manualReviewCount: number; waitingCount: number }>();
+  for (const r of stuckCountsRows) {
+    stuckMap.set(r.merchantId, {
+      manualReviewCount: Number(r.manualReviewCount) || 0,
+      waitingCount: Number(r.waitingCount) || 0,
+    });
+  }
+
   const now = Date.now();
   const onlineThresholdMs = 5 * 60 * 1000;
 
@@ -216,13 +284,19 @@ export async function getAdminProjects(db: AppDb, env?: Env): Promise<AdminProje
         ? (pushStatus.androidSockets ?? pushStatus.activeSockets) > 0
         : false;
       const s = stats[0] || { verifiedCount: 0, unclaimedCount: 0, totalVolume: 0 };
+      const stuck = stuckMap.get(m.id) || { manualReviewCount: 0, waitingCount: 0 };
+      const accessModeAllowed: MonitorAccessMode = isSupportMonitor
+        ? scopeByMerchant.get(m.id)
+          ? 'SUPPORT'
+          : 'READ_ONLY'
+        : 'SUPPORT';
 
       return {
         id: m.id,
         storeName: m.storeName,
         slug,
-        webhookUrl: m.webhookUrl,
-        webhookSecret: m.webhookSecret,
+        webhookUrl: isSupportMonitor ? '' : m.webhookUrl,
+        webhookSecret: isSupportMonitor ? '' : m.webhookSecret,
         gracePeriodMinutes: m.gracePeriodMinutes,
         isActive: m.isActive,
         accountMode: m.accountMode,
@@ -236,6 +310,10 @@ export async function getAdminProjects(db: AppDb, env?: Env): Promise<AdminProje
         totalVolume: Number(s.totalVolume) || 0,
         verifiedCount: Number(s.verifiedCount) || 0,
         unclaimedCount: Number(s.unclaimedCount) || 0,
+        manualReviewCount: stuck.manualReviewCount,
+        waitingCount: stuck.waitingCount,
+        stuckCount: stuck.manualReviewCount + stuck.waitingCount,
+        accessModeAllowed,
       };
     })
   );
@@ -584,19 +662,56 @@ export async function getAdminWebhooks(db: AppDb) {
 }
 
 /**
- * Queries the global verification queue across all stores.
+ * Queries the global verification queue across stores (including MANUAL_REVIEW_REQUIRED
+ * by default) and enriches each row with `escalationSummary` from authoritative `sms_ledger`.
  */
-export async function getAdminQueue(db: AppDb) {
-  return await db
+export async function getAdminQueue(
+  db: AppDb,
+  options?: {
+    status?: 'ALL' | 'MANUAL_REVIEW_REQUIRED' | 'WAITING_FOR_SMS';
+    merchantId?: string;
+    viewer?: { adminUserId?: string; adminRole?: AdminRole | string };
+  }
+) {
+  await ensureRuntimeSchema(db);
+  const statusFilter = options?.status ?? 'ALL';
+  const statuses =
+    statusFilter === 'ALL'
+      ? (['MANUAL_REVIEW_REQUIRED', 'WAITING_FOR_SMS'] as const)
+      : ([statusFilter] as const);
+
+  const conditions = [inArray(verificationQueue.status, [...statuses])];
+  if (options?.merchantId) {
+    conditions.push(eq(verificationQueue.merchantId, options.merchantId));
+  }
+
+  if (options?.viewer?.adminRole === 'SUPPORT_MONITOR') {
+    if (!options.viewer.adminUserId) return [];
+    const scopes = await db
+      .select({ merchantId: adminMerchantScopes.merchantId })
+      .from(adminMerchantScopes)
+      .where(eq(adminMerchantScopes.adminUserId, options.viewer.adminUserId));
+    const allowedIds = scopes.map((s) => s.merchantId);
+    if (allowedIds.length === 0) return [];
+    if (options.merchantId && !allowedIds.includes(options.merchantId)) return [];
+    conditions.push(inArray(verificationQueue.merchantId, allowedIds));
+  }
+
+  const rows = await db
     .select({
       id: verificationQueue.id,
       merchantId: verificationQueue.merchantId,
+      paymentIntentId: verificationQueue.paymentIntentId,
       provider: verificationQueue.provider,
       externalOrderId: verificationQueue.externalOrderId,
       customerEmail: verificationQueue.customerEmail,
       expectedAmount: verificationQueue.expectedAmount,
+      baseAmount: verificationQueue.baseAmount,
+      uniqueAmount: verificationQueue.uniqueAmount,
+      submittedAmount: verificationQueue.submittedAmount,
       submittedTrxId: verificationQueue.submittedTrxId,
       submittedSender: verificationQueue.submittedSender,
+      escalationReason: verificationQueue.escalationReason,
       status: verificationQueue.status,
       expiresAt: verificationQueue.expiresAt,
       createdAt: verificationQueue.createdAt,
@@ -604,9 +719,80 @@ export async function getAdminQueue(db: AppDb) {
     })
     .from(verificationQueue)
     .leftJoin(merchants, eq(verificationQueue.merchantId, merchants.id))
-    .where(eq(verificationQueue.status, 'WAITING_FOR_SMS'))
+    .where(and(...conditions))
     .orderBy(desc(verificationQueue.createdAt))
-    .limit(50);
+    .limit(100);
+
+  const intentIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.paymentIntentId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const intentMap = new Map<
+    string,
+    {
+      escalationReason: (typeof verificationQueue.$inferSelect)['escalationReason'];
+      baseAmount: number;
+      uniqueAmount: number;
+      paidAmount: number | null;
+      trustFlag: string | null;
+      smsLedgerId: string | null;
+    }
+  >();
+  const ledgerIds = new Set<string>();
+
+  if (intentIds.length > 0) {
+    const intentRows = await db
+      .select({
+        id: paymentIntents.id,
+        escalationReason: paymentIntents.escalationReason,
+        baseAmount: paymentIntents.baseAmount,
+        uniqueAmount: paymentIntents.uniqueAmount,
+        paidAmount: paymentIntents.paidAmount,
+        trustFlag: paymentIntents.trustFlag,
+        smsLedgerId: paymentIntents.smsLedgerId,
+      })
+      .from(paymentIntents)
+      .where(inArray(paymentIntents.id, intentIds));
+    for (const ir of intentRows) {
+      intentMap.set(ir.id, ir);
+      if (ir.smsLedgerId) ledgerIds.add(ir.smsLedgerId);
+    }
+  }
+
+  const ledgerAmountMap = new Map<string, number>();
+  if (ledgerIds.size > 0) {
+    const ledgerRows = await db
+      .select({ id: smsLedger.id, amount: smsLedger.amount })
+      .from(smsLedger)
+      .where(inArray(smsLedger.id, Array.from(ledgerIds)));
+    for (const lr of ledgerRows) {
+      ledgerAmountMap.set(lr.id, lr.amount);
+    }
+  }
+
+  return rows.map((row) => {
+    const intent = row.paymentIntentId ? intentMap.get(row.paymentIntentId) : undefined;
+    const smsAmount = intent?.smsLedgerId ? ledgerAmountMap.get(intent.smsLedgerId) ?? null : null;
+    const escalationSummary: EscalationSummary | null = intent
+      ? buildEscalationSummary(intent, smsAmount)
+      : buildEscalationSummary(
+          {
+            escalationReason: row.escalationReason,
+            baseAmount: row.baseAmount ?? row.expectedAmount,
+            uniqueAmount: row.uniqueAmount ?? row.expectedAmount,
+            paidAmount: row.submittedAmount ?? null,
+            trustFlag: null,
+          },
+          null
+        );
+    return {
+      ...row,
+      escalationSummary,
+    };
+  });
 }
 
 /**
@@ -807,7 +993,12 @@ export async function revokeAdminSession(db: AppDb, sessionId: string) {
 /**
  * Returns deep inspection telemetry for a single connected project/merchant.
  */
-export async function inspectAdminProject(db: AppDb, projectId: string, env?: Env) {
+export async function inspectAdminProject(
+  db: AppDb,
+  projectId: string,
+  env?: Env,
+  viewer?: { adminRole?: AdminRole | string }
+) {
   await ensureRuntimeSchema(db);
   const merchantRes = await db
     .select()
@@ -820,10 +1011,14 @@ export async function inspectAdminProject(db: AppDb, projectId: string, env?: En
     throw new NotFoundError(`Project '${projectId}' not found`);
   }
 
+  const isSupportMonitor = viewer?.adminRole === 'SUPPORT_MONITOR';
   const {
     deviceApiKeyHash: _deviceHash,
     apiKeyHash: _apiKeyHash,
     apiKeyEncrypted: _apiKeyEncrypted,
+    webhookSecret: rawWebhookSecret,
+    fcmToken: rawFcmToken,
+    telegramBotToken: rawTelegramBotToken,
     ...safeProject
   } = merchant;
   const merchantSlug = await resolveAndPersistMerchantSlug(db, merchant);
@@ -871,12 +1066,39 @@ export async function inspectAdminProject(db: AppDb, projectId: string, env?: En
 
   const projectById = new Map(subProjects.map((sp) => [sp.id, sp]));
 
+  const ledgerIds = Array.from(
+    new Set(
+      pendingIntentRows
+        .map((r) => r.smsLedgerId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+  const ledgerAmountMap = new Map<string, number>();
+  if (ledgerIds.length > 0) {
+    const ledgerRows = await db
+      .select({ id: smsLedger.id, amount: smsLedger.amount })
+      .from(smsLedger)
+      .where(and(eq(smsLedger.merchantId, projectId), inArray(smsLedger.id, ledgerIds)));
+    for (const lr of ledgerRows) {
+      ledgerAmountMap.set(lr.id, lr.amount);
+    }
+  }
+
   return {
     project: {
       ...safeProject,
+      webhookSecret: isSupportMonitor ? '' : rawWebhookSecret,
+      fcmToken: isSupportMonitor ? null : rawFcmToken,
+      telegramBotToken: isSupportMonitor ? null : rawTelegramBotToken,
       slug: merchantSlug,
     },
-    subProjects,
+    subProjects: isSupportMonitor
+      ? subProjects.map((sp) => ({
+          ...sp,
+          webhookSecret: '',
+          telegramBotToken: null,
+        }))
+      : subProjects,
     wallets: walletsOverview.wallets,
     devices: walletsOverview.devices,
     paymentLinks: links.map((link) => {
@@ -890,7 +1112,12 @@ export async function inspectAdminProject(db: AppDb, projectId: string, env?: En
       };
     }),
     pendingIntents: pendingIntentRows.map((intent) =>
-      formatPaymentIntentView(intent, merchant.storeName)
+      formatPaymentIntentView(
+        intent,
+        merchant.storeName,
+        null,
+        intent.smsLedgerId ? ledgerAmountMap.get(intent.smsLedgerId) ?? null : null
+      )
     ),
     recentTransactions,
     recentOrders,
