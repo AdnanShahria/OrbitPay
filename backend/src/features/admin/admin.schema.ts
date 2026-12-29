@@ -74,6 +74,11 @@ export const bootstrapAdminSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
+export const monitorScopeEntrySchema = z.object({
+  merchantId: z.string().trim().min(1, 'Merchant ID is required'),
+  canResolvePayments: z.boolean().default(false),
+});
+
 export const createAdminUserSchema = z.object({
   email: z
     .string()
@@ -83,6 +88,11 @@ export const createAdminUserSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters'),
   password: optionalBlankToUndefined(z.string().min(8, 'Password must be at least 8 characters')),
   role: z.enum(ADMIN_ROLES).default('ADMIN_OPERATOR'),
+  scopes: z.array(monitorScopeEntrySchema).max(200).optional(),
+});
+
+export const updateAdminScopesSchema = z.object({
+  scopes: z.array(monitorScopeEntrySchema).max(200),
 });
 
 export const updateAdminUserSchema = z.object({
@@ -193,4 +203,6 @@ export type AdminQueueQueryDTO = z.infer<typeof adminQueueQuerySchema>;
 export type BootstrapAdminDTO = z.infer<typeof bootstrapAdminSchema>;
 export type CreateAdminUserDTO = z.infer<typeof createAdminUserSchema>;
 export type UpdateAdminUserDTO = z.infer<typeof updateAdminUserSchema>;
+export type MonitorScopeEntryDTO = z.infer<typeof monitorScopeEntrySchema>;
+export type UpdateAdminScopesDTO = z.infer<typeof updateAdminScopesSchema>;
 export type LogoutAllAdminDTO = z.infer<typeof logoutAllAdminSchema>;

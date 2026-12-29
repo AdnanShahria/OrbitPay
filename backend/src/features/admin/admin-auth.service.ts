@@ -50,6 +50,7 @@ import type {
   CreateAdminUserDTO,
   ExitImpersonationDTO,
   ImpersonateProjectDTO,
+  MonitorScopeEntryDTO,
   UpdateAdminUserDTO,
 } from './admin.schema';
 
@@ -70,6 +71,11 @@ export interface AdminActor {
   ipAddress?: string | null;
 }
 
+export interface MonitorScopeEntryView {
+  merchantId: string;
+  canResolvePayments: boolean;
+}
+
 export interface SafeAdminUserView {
   id: string;
   email: string;
@@ -79,6 +85,26 @@ export interface SafeAdminUserView {
   lastLoginAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface ActiveMonitorSessionView {
+  id: string;
+  parentAdminSessionId: string;
+  adminUserId: string;
+  adminEmail: string | null;
+  adminRole: AdminRole | null;
+  targetMerchantId: string;
+  merchantName: string | null;
+  merchantSlug: string | null;
+  accessMode: MonitorAccessMode;
+  deviceType: DeviceType;
+  ipAddress: string | null;
+  userAgent: string | null;
+  expiresAt: Date;
+  absoluteExpiresAt: Date;
+  revokedAt: Date | null;
+  createdAt: Date;
+  isActive: boolean;
 }
 
 export interface SafeAdminSessionView {
@@ -656,12 +682,56 @@ export async function logoutAllAdminSessions(
 }
 
 /**
- * Returns admin sessions (latest 50), safe admin user accounts, and audit logs (latest 50).
+ * Deduplicates monitor scopes by `merchantId` and validates that every referenced
+ * merchant exists in the `merchants` table.
+ */
+async function dedupeAndValidateMonitorScopes(
+  db: AppDb,
+  scopes: MonitorScopeEntryDTO[]
+): Promise<MonitorScopeEntryView[]> {
+  const dedupedMap = new Map<string, boolean>();
+  for (const scope of scopes) {
+    const merchantId = scope.merchantId.trim();
+    if (!merchantId) continue;
+    dedupedMap.set(merchantId, Boolean(scope.canResolvePayments));
+  }
+
+  const deduped: MonitorScopeEntryView[] = Array.from(dedupedMap.entries()).map(
+    ([merchantId, canResolvePayments]) => ({
+      merchantId,
+      canResolvePayments,
+    })
+  );
+
+  if (deduped.length === 0) {
+    return [];
+  }
+
+  const merchantIds = deduped.map((s) => s.merchantId);
+  const existingMerchants = await db
+    .select({ id: merchants.id })
+    .from(merchants)
+    .where(inArray(merchants.id, merchantIds));
+  const validIds = new Set(existingMerchants.map((m) => m.id));
+  const invalidIds = merchantIds.filter((id) => !validIds.has(id));
+  if (invalidIds.length > 0) {
+    throw new ValidationError(
+      `Invalid or unknown merchant ID(s) in monitor scopes: ${invalidIds.join(', ')}`
+    );
+  }
+
+  return deduped;
+}
+
+/**
+ * Returns admin sessions (latest 50), safe admin user accounts (with attached scopes),
+ * audit logs (latest 50), grouped monitor scopes, and live/recent impersonation sessions.
  */
 export async function listAdminSecurityState(db: AppDb) {
   await ensureRuntimeSchema(db);
+  const now = new Date();
 
-  const [sessions, users, auditLogs] = await Promise.all([
+  const [sessions, users, auditLogs, allScopes, monitorRows, activeCountRows] = await Promise.all([
     db
       .select()
       .from(adminSessions)
@@ -676,12 +746,100 @@ export async function listAdminSecurityState(db: AppDb) {
       .from(adminAuditLogs)
       .orderBy(desc(adminAuditLogs.createdAt))
       .limit(50),
+    db
+      .select({
+        adminUserId: adminMerchantScopes.adminUserId,
+        merchantId: adminMerchantScopes.merchantId,
+        canResolvePayments: adminMerchantScopes.canResolvePayments,
+      })
+      .from(adminMerchantScopes),
+    db
+      .select({
+        id: impersonationSessions.id,
+        parentAdminSessionId: impersonationSessions.parentAdminSessionId,
+        adminUserId: impersonationSessions.adminUserId,
+        adminUserEmail: adminUsers.email,
+        adminUserRole: adminUsers.role,
+        parentAdminEmail: adminSessions.adminEmail,
+        parentAdminRole: adminSessions.role,
+        targetMerchantId: impersonationSessions.targetMerchantId,
+        merchantName: merchants.storeName,
+        merchantSlug: merchants.slug,
+        accessMode: impersonationSessions.accessMode,
+        deviceType: impersonationSessions.deviceType,
+        ipAddress: impersonationSessions.ipAddress,
+        userAgent: impersonationSessions.userAgent,
+        expiresAt: impersonationSessions.expiresAt,
+        absoluteExpiresAt: impersonationSessions.absoluteExpiresAt,
+        revokedAt: impersonationSessions.revokedAt,
+        createdAt: impersonationSessions.createdAt,
+      })
+      .from(impersonationSessions)
+      .leftJoin(adminUsers, eq(adminUsers.id, impersonationSessions.adminUserId))
+      .leftJoin(adminSessions, eq(adminSessions.id, impersonationSessions.parentAdminSessionId))
+      .leftJoin(merchants, eq(merchants.id, impersonationSessions.targetMerchantId))
+      .orderBy(desc(impersonationSessions.createdAt))
+      .limit(50),
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(impersonationSessions)
+      .where(
+        and(
+          isNull(impersonationSessions.revokedAt),
+          gt(impersonationSessions.expiresAt, now)
+        )
+      ),
   ]);
+
+  const monitorScopes: Record<string, MonitorScopeEntryView[]> = {};
+  for (const row of allScopes) {
+    if (!monitorScopes[row.adminUserId]) {
+      monitorScopes[row.adminUserId] = [];
+    }
+    monitorScopes[row.adminUserId].push({
+      merchantId: row.merchantId,
+      canResolvePayments: Boolean(row.canResolvePayments),
+    });
+  }
+
+  const activeMonitors: ActiveMonitorSessionView[] = monitorRows.map((row) => ({
+    id: row.id,
+    parentAdminSessionId: row.parentAdminSessionId,
+    adminUserId: row.adminUserId,
+    adminEmail:
+      row.adminUserEmail ??
+      row.parentAdminEmail ??
+      (row.adminUserId === 'master_admin' ? 'master-key@orbit.internal' : null),
+    adminRole:
+      row.adminUserRole ??
+      row.parentAdminRole ??
+      (row.adminUserId === 'master_admin' ? 'SUPER_ADMIN' : null),
+    targetMerchantId: row.targetMerchantId,
+    merchantName: row.merchantName ?? null,
+    merchantSlug: row.merchantSlug ?? null,
+    accessMode: row.accessMode,
+    deviceType: row.deviceType,
+    ipAddress: row.ipAddress,
+    userAgent: row.userAgent,
+    expiresAt: row.expiresAt,
+    absoluteExpiresAt: row.absoluteExpiresAt,
+    revokedAt: row.revokedAt,
+    createdAt: row.createdAt,
+    isActive: row.revokedAt === null && row.expiresAt.getTime() > now.getTime(),
+  }));
+
+  const activeMonitorCount = Number(activeCountRows[0]?.count) || 0;
 
   return {
     sessions: sessions.map(toSafeAdminSession),
-    users: users.map(toSafeAdminUser),
+    users: users.map((u) => ({
+      ...toSafeAdminUser(u),
+      scopes: monitorScopes[u.id] ?? [],
+    })),
     auditLogs,
+    monitorScopes,
+    activeMonitors,
+    activeMonitorCount,
     hasAdminUsers: users.length > 0,
   };
 }
@@ -729,7 +887,9 @@ export async function revokeSpecificAdminSession(
 }
 
 /**
- * Creates a new Hub Admin account (SUPER_ADMIN or ADMIN_OPERATOR).
+ * Creates a new Hub Admin account (SUPER_ADMIN, ADMIN_OPERATOR, or SUPPORT_MONITOR).
+ * When creating a SUPPORT_MONITOR with `scopes`, deduplicates and validates merchants
+ * before inserting into `admin_merchant_scopes`.
  */
 export async function createAdminUser(
   db: AppDb,
@@ -748,6 +908,11 @@ export async function createAdminUser(
 
   if (existing[0]) {
     throw new ConflictError(`An admin user with email '${normalizedEmail}' already exists`);
+  }
+
+  let validatedScopes: MonitorScopeEntryView[] = [];
+  if (input.role === 'SUPPORT_MONITOR' && input.scopes?.length) {
+    validatedScopes = await dedupeAndValidateMonitorScopes(db, input.scopes);
   }
 
   const wasGenerated = !input.password;
@@ -770,17 +935,219 @@ export async function createAdminUser(
 
   await db.insert(adminUsers).values(created);
 
+  if (validatedScopes.length > 0) {
+    await db.insert(adminMerchantScopes).values(
+      validatedScopes.map((s) => ({
+        adminUserId: id,
+        merchantId: s.merchantId,
+        canResolvePayments: s.canResolvePayments,
+        createdByAdminId: actor.id || null,
+        createdAt: now,
+      }))
+    );
+  }
+
   await recordAdminAudit(db, {
     actor,
     action: 'ADMIN_USER_CREATED',
     targetType: 'admin_user',
     targetId: id,
-    metadata: { email: normalizedEmail, role: input.role },
+    metadata: {
+      email: normalizedEmail,
+      role: input.role,
+      scopesCount: validatedScopes.length,
+    },
   });
 
   return {
     ...toSafeAdminUser(created),
+    ...(input.role === 'SUPPORT_MONITOR' ? { scopes: validatedScopes } : {}),
     ...(wasGenerated ? { temporaryPassword: rawPassword } : {}),
+  };
+}
+
+/**
+ * Replaces all `admin_merchant_scopes` for an admin user and immediately revokes
+ * any active impersonation sessions that no longer match the updated scope or
+ * `canResolvePayments` permission.
+ */
+export async function replaceAdminUserScopes(
+  db: AppDb,
+  adminUserId: string,
+  scopes: MonitorScopeEntryDTO[],
+  actor: AdminActor,
+  env?: Env
+) {
+  await ensureRuntimeSchema(db);
+
+  const userRows = await db
+    .select({ id: adminUsers.id, email: adminUsers.email, role: adminUsers.role })
+    .from(adminUsers)
+    .where(eq(adminUsers.id, adminUserId))
+    .limit(1);
+
+  if (!userRows[0]) {
+    throw new NotFoundError(`Admin user '${adminUserId}' not found`);
+  }
+
+  const dedupedScopes = await dedupeAndValidateMonitorScopes(db, scopes);
+  const now = new Date();
+
+  await db.delete(adminMerchantScopes).where(eq(adminMerchantScopes.adminUserId, adminUserId));
+
+  if (dedupedScopes.length > 0) {
+    await db.insert(adminMerchantScopes).values(
+      dedupedScopes.map((s) => ({
+        adminUserId,
+        merchantId: s.merchantId,
+        canResolvePayments: s.canResolvePayments,
+        createdByAdminId: actor.id || null,
+        createdAt: now,
+      }))
+    );
+  }
+
+  const scopeMap = new Map(dedupedScopes.map((s) => [s.merchantId, s.canResolvePayments]));
+
+  const activeImpersonations = await db
+    .select({
+      id: impersonationSessions.id,
+      targetMerchantId: impersonationSessions.targetMerchantId,
+      accessMode: impersonationSessions.accessMode,
+    })
+    .from(impersonationSessions)
+    .where(
+      and(
+        eq(impersonationSessions.adminUserId, adminUserId),
+        isNull(impersonationSessions.revokedAt),
+        gt(impersonationSessions.expiresAt, now)
+      )
+    );
+
+  const sessionsToRevoke = activeImpersonations.filter((sess) => {
+    if (!scopeMap.has(sess.targetMerchantId)) {
+      return true;
+    }
+    if (sess.accessMode === 'SUPPORT' && scopeMap.get(sess.targetMerchantId) === false) {
+      return true;
+    }
+    return false;
+  });
+
+  if (sessionsToRevoke.length > 0) {
+    await db
+      .update(impersonationSessions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          inArray(
+            impersonationSessions.id,
+            sessionsToRevoke.map((s) => s.id)
+          ),
+          isNull(impersonationSessions.revokedAt)
+        )
+      );
+
+    if (env?.PUSH_HUB) {
+      await Promise.allSettled(
+        sessionsToRevoke.map((s) =>
+          closePushHubSessions(env, s.targetMerchantId, {
+            impersonationSessionId: s.id,
+            code: 4001,
+            reason: 'Support Monitor merchant scope updated',
+          })
+        )
+      );
+    }
+  }
+
+  await recordAdminAudit(db, {
+    actor,
+    action: 'ADMIN_SCOPES_UPDATED',
+    targetType: 'admin_user',
+    targetId: adminUserId,
+    metadata: {
+      scopesCount: dedupedScopes.length,
+      merchantIds: dedupedScopes.map((s) => s.merchantId),
+      revokedImpersonationsCount: sessionsToRevoke.length,
+    },
+  });
+
+  return {
+    adminUserId,
+    scopes: dedupedScopes,
+    revokedImpersonationsCount: sessionsToRevoke.length,
+  };
+}
+
+/**
+ * Revokes a specific impersonation/monitor session by ID (idempotent if already revoked),
+ * best-effort closes tagged PushHub WebSockets, and logs `MONITOR_SESSION_REVOKED`.
+ */
+export async function revokeImpersonationSession(
+  db: AppDb,
+  impersonationSessionId: string,
+  actor: AdminActor,
+  env?: Env
+) {
+  await ensureRuntimeSchema(db);
+
+  const existingRows = await db
+    .select({
+      id: impersonationSessions.id,
+      adminUserId: impersonationSessions.adminUserId,
+      targetMerchantId: impersonationSessions.targetMerchantId,
+      accessMode: impersonationSessions.accessMode,
+      revokedAt: impersonationSessions.revokedAt,
+    })
+    .from(impersonationSessions)
+    .where(eq(impersonationSessions.id, impersonationSessionId))
+    .limit(1);
+
+  const existing = existingRows[0];
+  if (!existing) {
+    throw new NotFoundError(`Impersonation session '${impersonationSessionId}' not found`);
+  }
+
+  const now = new Date();
+  const effectiveRevokedAt = existing.revokedAt ?? now;
+
+  if (!existing.revokedAt) {
+    await db
+      .update(impersonationSessions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(impersonationSessions.id, impersonationSessionId),
+          isNull(impersonationSessions.revokedAt)
+        )
+      );
+  }
+
+  if (env?.PUSH_HUB) {
+    await closePushHubSessions(env, existing.targetMerchantId, {
+      impersonationSessionId,
+      code: 4001,
+      reason: 'Monitor session revoked by Super Admin',
+    }).catch(() => 0);
+  }
+
+  await recordAdminAudit(db, {
+    actor,
+    action: 'MONITOR_SESSION_REVOKED',
+    targetType: 'impersonation_session',
+    targetId: impersonationSessionId,
+    metadata: {
+      targetMerchantId: existing.targetMerchantId,
+      targetAdminUserId: existing.adminUserId,
+      accessMode: existing.accessMode,
+      alreadyRevoked: Boolean(existing.revokedAt),
+    },
+  });
+
+  return {
+    id: impersonationSessionId,
+    revokedAt: effectiveRevokedAt.toISOString(),
   };
 }
 

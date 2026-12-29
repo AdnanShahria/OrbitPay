@@ -7,10 +7,12 @@ import {
   RiComputerLine,
   RiDatabase2Line,
   RiDeleteBinLine,
+  RiEqualizerLine,
   RiErrorWarningLine,
   RiEyeLine,
   RiEyeOffLine,
   RiFileCopyLine,
+  RiGlobalLine,
   RiHistoryLine,
   RiKey2Line,
   RiLock2Line,
@@ -20,6 +22,7 @@ import {
   RiShieldCheckLine,
   RiShieldKeyholeLine,
   RiShieldUserLine,
+  RiSmartphoneLine,
   RiUserAddLine,
   RiUserLine,
 } from '@remixicon/react';
@@ -33,6 +36,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/base/card/card';
+import { Checkbox } from '@/components/base/checkbox/checkbox';
 import { Input, InputBase, TextField } from '@/components/base/input/input';
 import { Label } from '@/components/base/input/label';
 import {
@@ -53,18 +57,27 @@ import {
   TableRow,
 } from '@/components/base/table/table';
 import { toast } from '@/components/base/toast/toast';
+import { cx } from '@/utils/cx';
 import { formatDate } from '@/shared/utils/format';
 import {
+  type ActiveMonitorSessionInfo,
   type AdminAuthSessionInfo,
+  type AdminMonitorScopeEntry,
+  type AdminProjectSummary,
   type AdminSystemHealth,
   type AdminUserProfile,
+  useAdminProjects,
   useAdminSecurityState,
   useBootstrapAdminMutation,
   useCreateAdminUserMutation,
   useEnsureAdminSchemaMutation,
   useRevokeAdminSessionMutation,
+  useRevokeImpersonationMutation,
+  useUpdateAdminScopesMutation,
   useUpdateAdminUserMutation,
 } from './useAdmin';
+
+type CreatableAdminRole = 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'SUPPORT_MONITOR';
 
 interface AdminSecurityPanelProps {
   admin: AdminUserProfile | null;
@@ -85,7 +98,10 @@ function generateStrongPassword(): string {
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
 }
 
-function getSessionStatus(ses: AdminAuthSessionInfo): {
+function getSessionStatus(ses: {
+  revokedAt?: string | null;
+  expiresAt?: string;
+}): {
   label: 'Active' | 'Revoked' | 'Expired';
   color: ChipColor;
 } {
@@ -96,6 +112,227 @@ function getSessionStatus(ses: AdminAuthSessionInfo): {
     return { label: 'Expired', color: 'neutral' };
   }
   return { label: 'Active', color: 'lime' };
+}
+
+function getRoleChipColor(role: string | null | undefined): ChipColor {
+  if (role === 'SUPER_ADMIN' || role === 'MASTER_ADMIN') return 'rose';
+  if (role === 'SUPPORT_MONITOR') return 'yellow';
+  return 'cyan';
+}
+
+function formatScopeSummary(
+  role: string,
+  scopes: AdminMonitorScopeEntry[],
+): string {
+  if (role !== 'SUPPORT_MONITOR') {
+    return 'All projects';
+  }
+  if (scopes.length === 0) {
+    return '0 projects';
+  }
+  const supportCount = scopes.filter((s) => s.canResolvePayments).length;
+  const projectLabel =
+    scopes.length === 1 ? '1 project' : `${scopes.length} projects`;
+  if (supportCount === scopes.length) {
+    return `${projectLabel} · Support`;
+  }
+  if (supportCount > 0) {
+    return `${projectLabel} · ${supportCount} Support`;
+  }
+  return `${projectLabel} · Read-Only`;
+}
+
+interface MonitorScopeEditorProps {
+  projects: AdminProjectSummary[];
+  isLoading: boolean;
+  scopes: AdminMonitorScopeEntry[];
+  onChange: (next: AdminMonitorScopeEntry[]) => void;
+}
+
+function MonitorScopeEditor({
+  projects,
+  isLoading,
+  scopes,
+  onChange,
+}: MonitorScopeEditorProps) {
+  const scopeMap = new Map(scopes.map((s) => [s.merchantId, s.canResolvePayments]));
+  const selectedCount = scopes.length;
+  const supportCount = scopes.filter((s) => s.canResolvePayments).length;
+  const allSupportEnabled = selectedCount > 0 && supportCount === selectedCount;
+  const someSupportEnabled = supportCount > 0 && supportCount < selectedCount;
+
+  const handleToggleProject = (merchantId: string, isSelected: boolean) => {
+    if (isSelected) {
+      if (scopeMap.has(merchantId)) return;
+      onChange([...scopes, { merchantId, canResolvePayments: false }]);
+    } else {
+      onChange(scopes.filter((s) => s.merchantId !== merchantId));
+    }
+  };
+
+  const handleToggleSupport = (merchantId: string, canResolvePayments: boolean) => {
+    if (!scopeMap.has(merchantId)) {
+      onChange([...scopes, { merchantId, canResolvePayments }]);
+      return;
+    }
+    onChange(
+      scopes.map((s) =>
+        s.merchantId === merchantId ? { ...s, canResolvePayments } : s,
+      ),
+    );
+  };
+
+  const handleSelectAll = () => {
+    onChange(
+      projects.map((p) => ({
+        merchantId: p.id,
+        canResolvePayments: scopeMap.get(p.id) ?? false,
+      })),
+    );
+  };
+
+  const handleClearAll = () => {
+    onChange([]);
+  };
+
+  const handleToggleAllSupport = (enable: boolean) => {
+    onChange(scopes.map((s) => ({ ...s, canResolvePayments: enable })));
+  };
+
+  return (
+    <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-3.5 space-y-3">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-body-medium text-text-primary">
+            Merchant Access &amp; Support Mode
+          </span>
+          <span className="text-caption-2-medium text-text-tertiary tabular-nums tnum">
+            {selectedCount} selected · {supportCount} Support
+          </span>
+        </div>
+        <p className="text-caption-2-regular text-text-tertiary">
+          Choose which client projects this monitor can open. Merchants will not see monitor sessions.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            disabled={isLoading || projects.length === 0}
+            onClick={handleSelectAll}
+          >
+            Select All
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={selectedCount === 0}
+            onClick={handleClearAll}
+          >
+            Clear All
+          </Button>
+        </div>
+
+        <Checkbox
+          size="sm"
+          isSelected={allSupportEnabled}
+          isIndeterminate={someSupportEnabled}
+          isDisabled={selectedCount === 0}
+          onChange={handleToggleAllSupport}
+        >
+          <span className="text-caption-1-medium text-text-secondary">
+            Enable Support Mode on All
+          </span>
+        </Checkbox>
+      </div>
+
+      <div className="max-h-56 overflow-y-auto rounded-xl border border-separator-border bg-background-primary-default divide-y divide-separator-border">
+        {isLoading ? (
+          <div aria-busy="true" className="p-3 space-y-2">
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+          </div>
+        ) : projects.length === 0 ? (
+          <div className="p-4 text-center text-caption-1-regular text-text-tertiary">
+            No client merchant projects available yet.
+          </div>
+        ) : (
+          projects.map((proj) => {
+            const isAssigned = scopeMap.has(proj.id);
+            const canResolve = scopeMap.get(proj.id) ?? false;
+
+            return (
+              <div
+                key={proj.id}
+                className={cx(
+                  'flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 transition-colors',
+                  isAssigned && 'bg-background-secondary-default',
+                )}
+              >
+                <Checkbox
+                  size="sm"
+                  isSelected={isAssigned}
+                  onChange={(checked) => handleToggleProject(proj.id, checked)}
+                  className="min-w-0 flex-1"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-caption-1-medium text-text-primary truncate">
+                      {proj.storeName}
+                    </span>
+                    {proj.slug && (
+                      <span className="font-mono text-caption-2-regular text-text-tertiary truncate">
+                        {proj.slug}
+                      </span>
+                    )}
+                    {!proj.isActive && (
+                      <Chip variant="caption" color="neutral" className="shrink-0">
+                        Inactive
+                      </Chip>
+                    )}
+                  </div>
+                </Checkbox>
+
+                <div className="flex items-center gap-2 shrink-0 pl-5 sm:pl-0">
+                  {isAssigned && (
+                    <Chip
+                      variant="caption"
+                      color={canResolve ? 'yellow' : 'neutral'}
+                    >
+                      {canResolve ? 'Support' : 'Read-Only'}
+                    </Chip>
+                  )}
+                  <Checkbox
+                    size="sm"
+                    isSelected={canResolve}
+                    isDisabled={!isAssigned}
+                    onChange={(checked) => handleToggleSupport(proj.id, checked)}
+                  >
+                    <span
+                      className={cx(
+                        'text-caption-2-medium whitespace-nowrap',
+                        isAssigned ? 'text-text-secondary' : 'text-text-tertiary',
+                      )}
+                    >
+                      Support Mode
+                    </span>
+                  </Checkbox>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <p className="text-caption-2-regular text-text-tertiary">
+        <span className="font-medium text-text-secondary">Support Mode</span> allows approving/rejecting stuck payments &amp; order actions. Leave unchecked for <span className="font-medium text-text-secondary">Read-Only</span> inspection only.
+      </p>
+    </div>
+  );
 }
 
 export function AdminSecurityPanel({
@@ -119,8 +356,12 @@ export function AdminSecurityPanel({
   const ensureSchemaMutation = useEnsureAdminSchemaMutation();
   const bootstrapMutation = useBootstrapAdminMutation();
   const revokeSessionMutation = useRevokeAdminSessionMutation();
+  const revokeImpersonationMutation = useRevokeImpersonationMutation();
   const createUserMutation = useCreateAdminUserMutation();
   const updateUserMutation = useUpdateAdminUserMutation();
+  const updateScopesMutation = useUpdateAdminScopesMutation();
+
+  const { data: allProjects = [], isLoading: isProjectsLoading } = useAdminProjects(true);
 
   // Logout All confirmation
   const [isLogoutAllOpen, setIsLogoutAllOpen] = useState(false);
@@ -136,9 +377,18 @@ export function AdminSecurityPanel({
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [newFullName, setNewFullName] = useState('');
-  const [newRole, setNewRole] = useState<'SUPER_ADMIN' | 'ADMIN_OPERATOR'>('ADMIN_OPERATOR');
+  const [newRole, setNewRole] = useState<CreatableAdminRole>('ADMIN_OPERATOR');
+  const [newScopes, setNewScopes] = useState<AdminMonitorScopeEntry[]>([]);
   const [newPassword, setNewPassword] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
+
+  // Manage Monitor Scopes Modal state
+  const [scopesTarget, setScopesTarget] = useState<AdminUserProfile | null>(null);
+  const [editingScopes, setEditingScopes] = useState<AdminMonitorScopeEntry[]>([]);
+  const [scopesError, setScopesError] = useState<string | null>(null);
+
+  // Track which live monitor row is currently revoking
+  const [revokingMonitorId, setRevokingMonitorId] = useState<string | null>(null);
 
   // Revealed one-time password banner
   const [revealedSecret, setRevealedSecret] = useState<{
@@ -158,6 +408,11 @@ export function AdminSecurityPanel({
   const adminUsers = security?.adminUsers ?? [];
   const sessions = security?.sessions ?? [];
   const auditLogs = security?.auditLogs ?? [];
+  const monitorScopesMap = security?.monitorScopes ?? {};
+  const activeMonitors: ActiveMonitorSessionInfo[] = security?.activeMonitors ?? [];
+  const activeMonitorCount =
+    security?.activeMonitorCount ??
+    activeMonitors.filter((m) => getSessionStatus(m).label === 'Active').length;
 
   const handleRepairSchema = async () => {
     try {
@@ -215,6 +470,7 @@ export function AdminSecurityPanel({
         fullName: cleanName,
         role: newRole,
         password: newPassword.trim() || undefined,
+        scopes: newRole === 'SUPPORT_MONITOR' ? newScopes : undefined,
       });
       const generated =
         res.temporaryPassword || res.generatedPassword || res.password || newPassword.trim();
@@ -229,9 +485,48 @@ export function AdminSecurityPanel({
       setIsCreateModalOpen(false);
       setNewEmail('');
       setNewFullName('');
+      setNewRole('ADMIN_OPERATOR');
+      setNewScopes([]);
       setNewPassword('');
     } catch (err: unknown) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create admin account');
+    }
+  };
+
+  const handleOpenScopesModal = (user: AdminUserProfile) => {
+    const existingScopes = monitorScopesMap[user.id] ?? user.scopes ?? [];
+    setScopesTarget(user);
+    setEditingScopes(existingScopes.map((s) => ({ ...s })));
+    setScopesError(null);
+  };
+
+  const handleSaveScopes = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!scopesTarget || updateScopesMutation.isPending) return;
+
+    setScopesError(null);
+    try {
+      await updateScopesMutation.mutateAsync({
+        id: scopesTarget.id,
+        scopes: editingScopes,
+      });
+      toast.success(`Updated merchant scopes for ${scopesTarget.email}`);
+      setScopesTarget(null);
+      setEditingScopes([]);
+    } catch (err: unknown) {
+      setScopesError(err instanceof Error ? err.message : 'Failed to update monitor scopes');
+    }
+  };
+
+  const handleRevokeMonitor = async (impersonationSessionId: string) => {
+    setRevokingMonitorId(impersonationSessionId);
+    try {
+      await revokeImpersonationMutation.mutateAsync(impersonationSessionId);
+      toast.success('Live monitor session revoked');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to revoke monitor session');
+    } finally {
+      setRevokingMonitorId(null);
     }
   };
 
@@ -689,7 +984,7 @@ export function AdminSecurityPanel({
                 <div>
                   <CardTitle>Admin Accounts ({adminUsers.length})</CardTitle>
                   <CardDescription>
-                    Manage SUPER_ADMIN and ADMIN_OPERATOR credentials for the ORBIT Central Hub.
+                    Manage SUPER_ADMIN, ADMIN_OPERATOR, and SUPPORT_MONITOR credentials for the ORBIT Central Hub.
                   </CardDescription>
                 </div>
               </div>
@@ -699,6 +994,8 @@ export function AdminSecurityPanel({
                 size="small"
                 onClick={() => {
                   setCreateError(null);
+                  setNewRole('ADMIN_OPERATOR');
+                  setNewScopes([]);
                   setIsCreateModalOpen(true);
                 }}
                 leadingIcon={RiAddLine}
@@ -728,62 +1025,81 @@ export function AdminSecurityPanel({
                   <TableColumn className="text-end">Actions</TableColumn>
                 </TableHeader>
                 <TableBody>
-                  {adminUsers.map((u) => (
-                    <TableRow key={u.id} id={u.id}>
-                      <TableCell>
-                        <div className="flex flex-col min-w-0">
-                          <span title={u.email} className="text-body-medium text-text-primary truncate max-w-[200px]">
-                            {u.email}
-                          </span>
-                          <span className="text-caption-2-regular text-text-tertiary truncate">
-                            {u.fullName || 'Administrator'}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          variant="caption"
-                          color={u.role === 'SUPER_ADMIN' ? 'rose' : 'cyan'}
-                        >
-                          {u.role}
-                        </Chip>
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          variant="bold"
-                          color={u.isActive !== false ? 'lime' : 'neutral'}
-                        >
-                          {u.isActive !== false ? 'Active' : 'Disabled'}
-                        </Chip>
-                      </TableCell>
-                      <TableCell className="text-caption-1-regular text-text-secondary whitespace-nowrap tabular-nums tnum">
-                        {u.lastLoginAt ? formatDate(u.lastLoginAt) : 'Never'}
-                      </TableCell>
-                      <TableCell className="text-end">
-                        <div className="shrink-0 flex items-center justify-end gap-1.5">
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => handleToggleUserActive(u)}
-                            isLoading={updateUserMutation.isPending}
+                  {adminUsers.map((u) => {
+                    const userScopes = monitorScopesMap[u.id] ?? u.scopes ?? [];
+                    const isMonitor = u.role === 'SUPPORT_MONITOR';
+                    return (
+                      <TableRow key={u.id} id={u.id}>
+                        <TableCell>
+                          <div className="flex flex-col min-w-0">
+                            <span title={u.email} className="text-body-medium text-text-primary truncate max-w-[200px]">
+                              {u.email}
+                            </span>
+                            <span className="text-caption-2-regular text-text-tertiary truncate">
+                              {u.fullName || 'Administrator'}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col items-start gap-1">
+                            <Chip
+                              variant="caption"
+                              color={getRoleChipColor(u.role)}
+                            >
+                              {u.role}
+                            </Chip>
+                            <span className="text-caption-2-regular text-text-tertiary whitespace-nowrap tabular-nums tnum">
+                              {formatScopeSummary(u.role, userScopes)}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            variant="bold"
+                            color={u.isActive !== false ? 'lime' : 'neutral'}
                           >
-                            {u.isActive !== false ? 'Disable' : 'Enable'}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            leadingIcon={RiKey2Line}
-                            onClick={() => {
-                              setResetTarget(u);
-                              setResetPasswordInput('');
-                            }}
-                          >
-                            Reset Password
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                            {u.isActive !== false ? 'Active' : 'Disabled'}
+                          </Chip>
+                        </TableCell>
+                        <TableCell className="text-caption-1-regular text-text-secondary whitespace-nowrap tabular-nums tnum">
+                          {u.lastLoginAt ? formatDate(u.lastLoginAt) : 'Never'}
+                        </TableCell>
+                        <TableCell className="text-end">
+                          <div className="shrink-0 flex items-center justify-end gap-1.5">
+                            {isMonitor && (
+                              <Button
+                                variant="secondary"
+                                size="xs"
+                                leadingIcon={RiEqualizerLine}
+                                onClick={() => handleOpenScopesModal(u)}
+                              >
+                                Scopes
+                              </Button>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => handleToggleUserActive(u)}
+                              isLoading={updateUserMutation.isPending}
+                            >
+                              {u.isActive !== false ? 'Disable' : 'Enable'}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              leadingIcon={RiKey2Line}
+                              onClick={() => {
+                                setResetTarget(u);
+                                setResetPasswordInput('');
+                              }}
+                            >
+                              Reset Password
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             )}
@@ -791,7 +1107,157 @@ export function AdminSecurityPanel({
         </Card>
       )}
 
-      {/* 4. Active & Recent Admin Sessions */}
+      {/* 4. Live Active Monitors (Private to Super Admin) */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-foreground-icon-primary">
+                <RiEyeLine className="size-4" aria-hidden />
+              </span>
+              <div>
+                <CardTitle className="tabular-nums tnum">
+                  Live Active Monitors ({activeMonitorCount} active)
+                </CardTitle>
+                <CardDescription>
+                  Invisible to merchants. Shows every admin/support monitor currently inspecting a client store.
+                </CardDescription>
+              </div>
+            </div>
+
+            {activeMonitorCount > 0 && (
+              <Chip variant="caption" color="lime" className="gap-1.5 self-start sm:self-center">
+                <StatusDot color="green" />
+                <span className="tabular-nums tnum">{activeMonitorCount} live</span>
+              </Chip>
+            )}
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {isSecurityLoading ? (
+            <div aria-busy="true" className="p-5 space-y-3">
+              <Skeleton className="h-12 w-full rounded-xl" />
+              <Skeleton className="h-12 w-full rounded-xl" />
+            </div>
+          ) : activeMonitors.length === 0 ? (
+            <div className="p-6 text-center text-caption-1-regular text-text-secondary">
+              No active monitor sessions recorded. Merchant store inspections by admins or support monitors will appear here privately.
+            </div>
+          ) : (
+            <Table aria-label="Live active monitors" size="sm">
+              <TableHeader>
+                <TableColumn isRowHeader>Status</TableColumn>
+                <TableColumn>Monitor</TableColumn>
+                <TableColumn>Target merchant</TableColumn>
+                <TableColumn>Access mode</TableColumn>
+                <TableColumn>Device</TableColumn>
+                <TableColumn>IP address</TableColumn>
+                <TableColumn>Expires</TableColumn>
+                <TableColumn className="text-end">Action</TableColumn>
+              </TableHeader>
+              <TableBody>
+                {activeMonitors.map((mon) => {
+                  const statusMeta = getSessionStatus(mon);
+                  const isActive = statusMeta.label === 'Active';
+                  return (
+                    <TableRow key={mon.id} id={mon.id}>
+                      <TableCell>
+                        <Chip
+                          variant="bold"
+                          color={statusMeta.color}
+                          className="gap-1.5"
+                        >
+                          {isActive && <StatusDot color="green" />}
+                          <span>{statusMeta.label}</span>
+                        </Chip>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col items-start gap-0.5 min-w-0">
+                          <span
+                            title={mon.adminEmail || mon.adminUserId}
+                            className="text-caption-1-medium text-text-primary truncate max-w-[180px]"
+                          >
+                            {mon.adminEmail || mon.adminUserId}
+                          </span>
+                          <Chip
+                            variant="caption"
+                            color={getRoleChipColor(mon.adminRole)}
+                          >
+                            {mon.adminRole || 'ADMIN'}
+                          </Chip>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col min-w-0">
+                          <span
+                            title={mon.merchantName || mon.targetMerchantId}
+                            className="text-caption-1-medium text-text-primary truncate max-w-[180px]"
+                          >
+                            {mon.merchantName || mon.targetMerchantId}
+                          </span>
+                          <span className="font-mono text-caption-2-regular text-text-tertiary truncate max-w-[180px]">
+                            {mon.merchantSlug || mon.targetMerchantId}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Chip
+                          variant="caption"
+                          color={mon.accessMode === 'SUPPORT' ? 'yellow' : 'cyan'}
+                        >
+                          {mon.accessMode}
+                        </Chip>
+                      </TableCell>
+                      <TableCell>
+                        <span className="inline-flex items-center gap-1.5 text-caption-1-medium text-text-secondary whitespace-nowrap">
+                          {mon.deviceType === 'ANDROID' ? (
+                            <RiSmartphoneLine className="size-3.5 text-foreground-icon-primary" aria-hidden />
+                          ) : (
+                            <RiGlobalLine className="size-3.5 text-foreground-icon-primary" aria-hidden />
+                          )}
+                          <span>{mon.deviceType}</span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="font-mono text-caption-1-regular text-text-secondary whitespace-nowrap tabular-nums tnum">
+                        {mon.ipAddress || '—'}
+                      </TableCell>
+                      <TableCell className="text-caption-1-regular text-text-secondary whitespace-nowrap tabular-nums tnum">
+                        {mon.expiresAt ? formatDate(mon.expiresAt) : '—'}
+                      </TableCell>
+                      <TableCell className="text-end">
+                        <div className="shrink-0 flex items-center justify-end">
+                          {isActive ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              leadingIcon={RiDeleteBinLine}
+                              className="text-text-destructive"
+                              isLoading={
+                                revokeImpersonationMutation.isPending &&
+                                revokingMonitorId === mon.id
+                              }
+                              onClick={() => handleRevokeMonitor(mon.id)}
+                            >
+                              Revoke
+                            </Button>
+                          ) : (
+                            <span className="text-caption-2-regular text-text-tertiary">
+                              —
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 5. Active & Recent Admin Sessions */}
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2.5">
@@ -1016,13 +1482,13 @@ export function AdminSecurityPanel({
       <Modal
         isOpen={isCreateModalOpen}
         onOpenChange={(open) => !open && setIsCreateModalOpen(false)}
-        size="md"
+        size={newRole === 'SUPPORT_MONITOR' ? 'lg' : 'md'}
       >
         <form onSubmit={handleCreateAdminUser} className="flex min-h-0 flex-1 flex-col gap-4">
           <ModalHeader
             icon={RiUserAddLine}
             title="Create Admin Account"
-            description="Provision a new administrator account for the ORBIT Central Hub."
+            description="Provision a new administrator or scoped support monitor for the ORBIT Central Hub."
           />
           <ModalBody className="space-y-4">
             <Input
@@ -1045,16 +1511,27 @@ export function AdminSecurityPanel({
               label="Admin Role"
               selectedKey={newRole}
               onSelectionChange={(k) => {
-                if (k != null) setNewRole(String(k) as 'SUPER_ADMIN' | 'ADMIN_OPERATOR');
+                if (k != null) setNewRole(String(k) as CreatableAdminRole);
               }}
             >
               <SelectItem key="ADMIN_OPERATOR" id="ADMIN_OPERATOR" textValue="Admin Operator">
                 ADMIN_OPERATOR
               </SelectItem>
+              <SelectItem key="SUPPORT_MONITOR" id="SUPPORT_MONITOR" textValue="Support Monitor">
+                SUPPORT_MONITOR
+              </SelectItem>
               <SelectItem key="SUPER_ADMIN" id="SUPER_ADMIN" textValue="Super Admin">
                 SUPER_ADMIN
               </SelectItem>
             </Select>
+            {newRole === 'SUPPORT_MONITOR' && (
+              <MonitorScopeEditor
+                projects={allProjects}
+                isLoading={isProjectsLoading}
+                scopes={newScopes}
+                onChange={setNewScopes}
+              />
+            )}
             <div className="flex items-end gap-2">
               <Input
                 label="Password (Optional)"
@@ -1104,6 +1581,66 @@ export function AdminSecurityPanel({
             </Button>
           </ModalFooter>
         </form>
+      </Modal>
+
+      {/* Manage Monitor Access Modal */}
+      <Modal
+        isOpen={scopesTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setScopesTarget(null);
+            setScopesError(null);
+          }
+        }}
+        size="lg"
+      >
+        {scopesTarget && (
+          <form onSubmit={handleSaveScopes} className="flex min-h-0 flex-1 flex-col gap-4">
+            <ModalHeader
+              icon={RiEqualizerLine}
+              title="Manage Monitor Access"
+              description={`Configure assigned merchant projects and Support Mode permissions for ${scopesTarget.email}.`}
+            />
+            <ModalBody className="space-y-3">
+              <MonitorScopeEditor
+                projects={allProjects}
+                isLoading={isProjectsLoading}
+                scopes={editingScopes}
+                onChange={setEditingScopes}
+              />
+              {scopesError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-border-error-default/20 bg-notification-error-background px-3 py-2 text-caption-1-medium text-notification-error-foreground flex items-center gap-2"
+                >
+                  <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
+                  <span>{scopesError}</span>
+                </div>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                size="medium"
+                onClick={() => {
+                  setScopesTarget(null);
+                  setScopesError(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="medium"
+                isLoading={updateScopesMutation.isPending}
+              >
+                Save Scopes
+              </Button>
+            </ModalFooter>
+          </form>
+        )}
       </Modal>
 
       {/* Reset Admin Password Modal */}

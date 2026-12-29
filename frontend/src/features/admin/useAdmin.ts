@@ -81,14 +81,38 @@ export interface QueueSummaryItem {
   storeName: string | null;
 }
 
+export interface AdminMonitorScopeEntry {
+  merchantId: string;
+  canResolvePayments: boolean;
+}
+
+export interface ActiveMonitorSessionInfo {
+  id: string;
+  parentAdminSessionId: string;
+  adminUserId: string;
+  adminEmail: string | null;
+  adminRole: string | null;
+  targetMerchantId: string;
+  merchantName: string | null;
+  merchantSlug: string | null;
+  accessMode: 'READ_ONLY' | 'SUPPORT';
+  deviceType: 'WEB' | 'ANDROID';
+  ipAddress: string | null;
+  expiresAt: string;
+  absoluteExpiresAt: string;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
 export interface AdminUserProfile {
   id: string;
   email: string;
   fullName: string | null;
-  role: 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'MASTER_ADMIN' | string;
+  role: 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'SUPPORT_MONITOR' | 'MASTER_ADMIN' | string;
   isActive?: boolean;
   lastLoginAt?: string | null;
   createdAt?: string;
+  scopes?: AdminMonitorScopeEntry[];
 }
 
 export interface AdminAuthSessionInfo {
@@ -128,6 +152,9 @@ export interface AdminSecurityState {
   adminUsers: AdminUserProfile[];
   sessions: AdminAuthSessionInfo[];
   auditLogs: AdminAuditLogItem[];
+  monitorScopes?: Record<string, AdminMonitorScopeEntry[]>;
+  activeMonitors?: ActiveMonitorSessionInfo[];
+  activeMonitorCount?: number;
 }
 
 export interface AdminSystemTableStatus {
@@ -1540,6 +1567,21 @@ export function useAdminSecurityState(enabled = true) {
         actorEmail: l.actorEmail ?? l.adminEmail ?? null,
         details: l.details ?? l.metadataJson ?? null,
       }));
+      const monitorScopes =
+        raw.monitorScopes && typeof raw.monitorScopes === 'object'
+          ? (raw.monitorScopes as Record<string, AdminMonitorScopeEntry[]>)
+          : undefined;
+      const activeMonitors = Array.isArray(raw.activeMonitors)
+        ? (raw.activeMonitors as ActiveMonitorSessionInfo[])
+        : [];
+      const activeMonitorCount =
+        typeof raw.activeMonitorCount === 'number'
+          ? raw.activeMonitorCount
+          : activeMonitors.filter(
+              (m) =>
+                !m.revokedAt &&
+                (!m.expiresAt || new Date(m.expiresAt).getTime() > Date.now()),
+            ).length;
       return {
         hasAdminUsers:
           typeof raw.hasAdminUsers === 'boolean' ? raw.hasAdminUsers : adminUsers.length > 0,
@@ -1548,6 +1590,9 @@ export function useAdminSecurityState(enabled = true) {
         adminUsers,
         sessions,
         auditLogs,
+        monitorScopes,
+        activeMonitors,
+        activeMonitorCount,
       };
     },
     enabled: Boolean(enabled && hasAdminCredentials()),
@@ -1607,8 +1652,9 @@ export function useCreateAdminUserMutation() {
     mutationFn: async (payload: {
       email: string;
       fullName: string;
-      role: 'SUPER_ADMIN' | 'ADMIN_OPERATOR';
+      role: 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'SUPPORT_MONITOR';
       password?: string;
+      scopes?: AdminMonitorScopeEntry[];
     }): Promise<{
       user: AdminUserProfile;
       temporaryPassword?: string;
@@ -1650,7 +1696,7 @@ export function useUpdateAdminUserMutation() {
       id: string;
       updates: {
         fullName?: string;
-        role?: 'SUPER_ADMIN' | 'ADMIN_OPERATOR';
+        role?: 'SUPER_ADMIN' | 'ADMIN_OPERATOR' | 'SUPPORT_MONITOR';
         isActive?: boolean;
         resetPassword?: boolean | string;
         password?: string;
@@ -1685,6 +1731,55 @@ export function useUpdateAdminUserMutation() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'auth', 'security'] });
+    },
+  });
+}
+
+export function useUpdateAdminScopesMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      id,
+      scopes,
+    }: {
+      id: string;
+      scopes: AdminMonitorScopeEntry[];
+    }): Promise<{ scopes?: AdminMonitorScopeEntry[] }> => {
+      const res = await adminFetch(
+        `/api/v1/admin/auth/users/${encodeURIComponent(id)}/scopes`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scopes }),
+        },
+      );
+      return unwrapApiResponse<{ scopes?: AdminMonitorScopeEntry[] }>(
+        res,
+        'Failed to update monitor scopes',
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'auth', 'security'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'security'] });
+    },
+  });
+}
+
+export function useRevokeImpersonationMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (impersonationSessionId: string) => {
+      const res = await adminFetch(
+        `/api/v1/admin/auth/impersonations/${encodeURIComponent(impersonationSessionId)}`,
+        { method: 'DELETE' },
+      );
+      return unwrapApiResponse(res, 'Failed to revoke live monitor session');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'auth', 'security'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'security'] });
     },
   });
 }

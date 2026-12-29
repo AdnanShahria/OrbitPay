@@ -35,6 +35,7 @@ import {
   bootstrapAdminSchema,
   createAdminUserSchema,
   updateAdminUserSchema,
+  updateAdminScopesSchema,
   logoutAllAdminSchema,
   createProjectSchema,
   updateProjectSchema,
@@ -55,6 +56,8 @@ import {
   logoutAdminSession,
   logoutAllAdminSessions,
   recordAdminAudit,
+  replaceAdminUserScopes,
+  revokeImpersonationSession,
   revokeSpecificAdminSession,
   updateAdminUser,
 } from './admin-auth.service';
@@ -350,6 +353,48 @@ router.patch('/auth/users/:id', requireAdminAuth, requireSuperAdminMiddleware, a
   );
   return c.json({ success: true, data: updated });
 });
+
+/**
+ * PUT /api/v1/admin/auth/users/:id/scopes
+ * Replaces a Support Monitor / admin user's merchant scope assignments and revokes
+ * any active impersonation sessions that fall outside the new scopes (SUPER_ADMIN only).
+ */
+router.put('/auth/users/:id/scopes', requireAdminAuth, requireSuperAdminMiddleware, async (c) => {
+  const db = c.get('db');
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const input = updateAdminScopesSchema.parse(body);
+
+  const data = await replaceAdminUserScopes(
+    db,
+    id,
+    input.scopes,
+    extractAdminActor(c),
+    c.env
+  );
+  return c.json({ success: true, data });
+});
+
+/**
+ * DELETE /api/v1/admin/auth/impersonations/:impersonationSessionId
+ * Immediately revokes an active Monitor Mode impersonation session (SUPER_ADMIN only).
+ */
+router.delete(
+  '/auth/impersonations/:impersonationSessionId',
+  requireAdminAuth,
+  requireSuperAdminMiddleware,
+  async (c) => {
+    const db = c.get('db');
+    const impersonationSessionId = c.req.param('impersonationSessionId');
+    const data = await revokeImpersonationSession(
+      db,
+      impersonationSessionId,
+      extractAdminActor(c),
+      c.env
+    );
+    return c.json({ success: true, data });
+  }
+);
 
 /**
  * GET /api/v1/admin/system/health
