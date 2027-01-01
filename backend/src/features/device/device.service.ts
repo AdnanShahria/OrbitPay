@@ -22,6 +22,7 @@ import { generateSecureToken, hashDeviceApiKey } from '../../shared/crypto';
 import { safeWaitUntil } from '../../shared/middleware';
 import { sanitizePhoneNumber } from '../../shared/parsers/mfs';
 import { evaluateSmsTrust } from '../../shared/sms-trust';
+import { getBdMonthBounds, normEpochSecSql } from '../../shared/time-bd';
 import type { AppContextEnv, Env } from '../../shared/types';
 import {
   buildEscalationSummary,
@@ -35,6 +36,7 @@ import {
   type EscalationSummary,
 } from '../payments/verification.engine';
 import {
+  enrichWalletRecord,
   getWalletsOverview,
   incrementWalletVolume,
   isPlaceholderWalletNumber,
@@ -64,6 +66,7 @@ export interface IngestBatchResult {
   ingestedCount: number;
   autoVerifiedCount: number;
   flaggedCount: number;
+  verifiedTrxIds: string[];
 }
 
 export interface SyncVerifiedItem {
@@ -109,6 +112,12 @@ export interface DeviceStatsResult {
   verifiedCount: number;
   unclaimedCount: number;
   pendingQueueCount: number;
+  currentMonthKey: string;
+  lastMonthKey: string;
+  lastMonthVerifiedVolume: number;
+  lastMonthVerifiedCount: number;
+  allTimeVerifiedVolume: number;
+  allTimeVerifiedCount: number;
   recentTransactions: SmsLedgerRecord[];
   devices: ConnectedDeviceSummary[];
   wallets: EnrichedWalletRecord[];
@@ -131,6 +140,7 @@ export async function ingestDeviceSmsBatch(
   let ingestedCount = 0;
   let autoVerifiedCount = 0;
   let flaggedCount = 0;
+  const verifiedTrxIdsSet = new Set<string>();
 
   // Batch-prefetch existing sms_ledger and consumed_trx_ids rows in 2 D1 queries
   // instead of 2*N queries to stay safely within Cloudflare Workers Free 50-subrequest limit.
@@ -143,7 +153,7 @@ export async function ingestDeviceSmsBatch(
   if (uniqueTrxIds.length > 0) {
     const [existingRows, consumedBatchRows] = await Promise.all([
       db
-        .select({ trxId: smsLedger.trxId })
+        .select({ trxId: smsLedger.trxId, status: smsLedger.status })
         .from(smsLedger)
         .where(and(eq(smsLedger.merchantId, merchant.id), inArray(smsLedger.trxId, uniqueTrxIds))),
       db
@@ -156,7 +166,12 @@ export async function ingestDeviceSmsBatch(
           )
         ),
     ]);
-    for (const row of existingRows) existingTrxSet.add(row.trxId);
+    for (const row of existingRows) {
+      existingTrxSet.add(row.trxId);
+      if (row.status === 'VERIFIED' || row.status === 'MANUAL_VERIFIED') {
+        verifiedTrxIdsSet.add(row.trxId);
+      }
+    }
     for (const row of consumedBatchRows) consumedByTrxMap.set(row.trxId, row);
   }
 
@@ -285,6 +300,7 @@ export async function ingestDeviceSmsBatch(
       }
 
       ingestedCount++;
+      verifiedTrxIdsSet.add(normalizedTrxId);
       continue;
     }
 
@@ -774,6 +790,7 @@ export async function ingestDeviceSmsBatch(
       );
 
       autoVerifiedCount++;
+      verifiedTrxIdsSet.add(normalizedTrxId);
     } catch (err) {
       console.warn('[Device Reconciler CAS Skip]:', err);
     }
@@ -799,11 +816,13 @@ export async function ingestDeviceSmsBatch(
     ingestedCount,
     autoVerifiedCount,
     flaggedCount,
+    verifiedTrxIds: Array.from(verifiedTrxIdsSet),
   };
 }
 
 /**
- * Computes telemetry and transaction analytics for the device & dashboard.
+ * Computes telemetry and transaction analytics for the device & dashboard in Asia/Dhaka (UTC+6).
+ * Reconciles active wallet monthly volumes against verified ledger records so hero and SIM meters stay aligned.
  */
 export async function getDeviceStats(
   db: AppDb,
@@ -813,14 +832,25 @@ export async function getDeviceStats(
   const merchantRes = await db.select().from(merchants).where(eq(merchants.id, merchantId)).limit(1);
   const merchant = merchantRes[0];
 
-  const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const startOfMonthEpochSec = Math.floor(startOfMonth.getTime() / 1000);
+  const bounds = getBdMonthBounds(new Date());
+  const curStart = bounds.startEpochSec;
+  const curEnd = bounds.endEpochSec;
+  const prevStart = bounds.prevStartEpochSec;
+  const prevEnd = bounds.prevEndEpochSec;
+
+  const smsTsSec = normEpochSecSql(sql`COALESCE(${smsLedger.verifiedAt}, ${smsLedger.smsReceivedAt})`);
+  const smsRecvSec = normEpochSecSql(smsLedger.smsReceivedAt);
+  const intentTsSec = normEpochSecSql(
+    sql`COALESCE(${paymentIntents.verifiedAt}, ${paymentIntents.resolvedAt}, ${paymentIntents.updatedAt})`
+  );
+  const intentAmt = sql`COALESCE(${paymentIntents.paidAmount}, ${paymentIntents.uniqueAmount}, ${paymentIntents.baseAmount})`;
 
   const [
     recentTransactions,
-    smsVolumeResult,
-    verifiedIntentsResult,
+    smsAggResult,
+    intentAggResult,
+    curMonthSmsByWallet,
+    curMonthIntentByProvider,
     pendingQueueResult,
     onlineStatus,
     walletsOverview,
@@ -833,30 +863,57 @@ export async function getDeviceStats(
       .limit(50),
     db
       .select({
-        standaloneSumAmount: sql<number>`COALESCE(SUM(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL THEN ${smsLedger.amount} ELSE 0 END), 0)`,
-        standaloneVerifiedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL THEN 1 END), 0)`,
-        unclaimedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} = 'UNCLAIMED' THEN 1 END), 0)`,
+        curStandaloneSum: sql<number>`COALESCE(SUM(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL AND ${smsTsSec} >= ${curStart} AND ${smsTsSec} < ${curEnd} THEN ${smsLedger.amount} ELSE 0 END), 0)`,
+        curStandaloneCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL AND ${smsTsSec} >= ${curStart} AND ${smsTsSec} < ${curEnd} THEN 1 END), 0)`,
+        curUnclaimedCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} = 'UNCLAIMED' AND ${smsRecvSec} >= ${curStart} AND ${smsRecvSec} < ${curEnd} THEN 1 END), 0)`,
+        prevStandaloneSum: sql<number>`COALESCE(SUM(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL AND ${smsTsSec} >= ${prevStart} AND ${smsTsSec} < ${prevEnd} THEN ${smsLedger.amount} ELSE 0 END), 0)`,
+        prevStandaloneCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL AND ${smsTsSec} >= ${prevStart} AND ${smsTsSec} < ${prevEnd} THEN 1 END), 0)`,
+        allStandaloneSum: sql<number>`COALESCE(SUM(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL THEN ${smsLedger.amount} ELSE 0 END), 0)`,
+        allStandaloneCount: sql<number>`COALESCE(COUNT(CASE WHEN ${smsLedger.status} IN ('VERIFIED', 'MANUAL_VERIFIED') AND ${smsLedger.paymentIntentId} IS NULL THEN 1 END), 0)`,
+      })
+      .from(smsLedger)
+      .where(eq(smsLedger.merchantId, merchantId)),
+    db
+      .select({
+        curSum: sql<number>`COALESCE(SUM(CASE WHEN ${intentTsSec} >= ${curStart} AND ${intentTsSec} < ${curEnd} THEN ${intentAmt} ELSE 0 END), 0)`,
+        curCount: sql<number>`COALESCE(COUNT(CASE WHEN ${intentTsSec} >= ${curStart} AND ${intentTsSec} < ${curEnd} THEN 1 END), 0)`,
+        prevSum: sql<number>`COALESCE(SUM(CASE WHEN ${intentTsSec} >= ${prevStart} AND ${intentTsSec} < ${prevEnd} THEN ${intentAmt} ELSE 0 END), 0)`,
+        prevCount: sql<number>`COALESCE(COUNT(CASE WHEN ${intentTsSec} >= ${prevStart} AND ${intentTsSec} < ${prevEnd} THEN 1 END), 0)`,
+        allSum: sql<number>`COALESCE(SUM(${intentAmt}), 0)`,
+        allCount: sql<number>`COALESCE(COUNT(*), 0)`,
+      })
+      .from(paymentIntents)
+      .where(and(eq(paymentIntents.merchantId, merchantId), eq(paymentIntents.status, 'VERIFIED'))),
+    db
+      .select({
+        provider: smsLedger.provider,
+        receiverNumber: smsLedger.receiverNumber,
+        sumAmount: sql<number>`COALESCE(SUM(${smsLedger.amount}), 0)`,
       })
       .from(smsLedger)
       .where(
         and(
           eq(smsLedger.merchantId, merchantId),
-          sql`${smsLedger.smsReceivedAt} >= ${startOfMonthEpochSec}`
+          inArray(smsLedger.status, ['VERIFIED', 'MANUAL_VERIFIED']),
+          sql`${smsTsSec} >= ${curStart} AND ${smsTsSec} < ${curEnd}`
         )
-      ),
+      )
+      .groupBy(smsLedger.provider, smsLedger.receiverNumber),
     db
       .select({
-        sumAmount: sql<number>`COALESCE(SUM(COALESCE(${paymentIntents.paidAmount}, ${paymentIntents.uniqueAmount}, ${paymentIntents.baseAmount})), 0)`,
-        verifiedCount: sql<number>`COALESCE(COUNT(*), 0)`,
+        provider: paymentIntents.provider,
+        sumAmount: sql<number>`COALESCE(SUM(${intentAmt}), 0)`,
       })
       .from(paymentIntents)
       .where(
         and(
           eq(paymentIntents.merchantId, merchantId),
           eq(paymentIntents.status, 'VERIFIED'),
-          sql`COALESCE(${paymentIntents.verifiedAt}, ${paymentIntents.resolvedAt}, ${paymentIntents.updatedAt}) >= ${startOfMonthEpochSec}`
+          isNull(paymentIntents.smsLedgerId),
+          sql`${intentTsSec} >= ${curStart} AND ${intentTsSec} < ${curEnd}`
         )
-      ),
+      )
+      .groupBy(paymentIntents.provider),
     db
       .select({
         count: sql<number>`COALESCE(COUNT(*), 0)`,
@@ -874,12 +931,79 @@ export async function getDeviceStats(
     getWalletsOverview(db, merchantId, env),
   ]);
 
-  const totalVerifiedVolume =
-    Number(verifiedIntentsResult[0]?.sumAmount || 0) +
-    Number(smsVolumeResult[0]?.standaloneSumAmount || 0);
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+
+  const totalVerifiedVolume = round2(
+    Number(intentAggResult[0]?.curSum || 0) + Number(smsAggResult[0]?.curStandaloneSum || 0)
+  );
   const verifiedCount =
-    Number(verifiedIntentsResult[0]?.verifiedCount || 0) +
-    Number(smsVolumeResult[0]?.standaloneVerifiedCount || 0);
+    Number(intentAggResult[0]?.curCount || 0) + Number(smsAggResult[0]?.curStandaloneCount || 0);
+
+  const lastMonthVerifiedVolume = round2(
+    Number(intentAggResult[0]?.prevSum || 0) + Number(smsAggResult[0]?.prevStandaloneSum || 0)
+  );
+  const lastMonthVerifiedCount =
+    Number(intentAggResult[0]?.prevCount || 0) + Number(smsAggResult[0]?.prevStandaloneCount || 0);
+
+  const allTimeVerifiedVolume = round2(
+    Number(intentAggResult[0]?.allSum || 0) + Number(smsAggResult[0]?.allStandaloneSum || 0)
+  );
+  const allTimeVerifiedCount =
+    Number(intentAggResult[0]?.allCount || 0) + Number(smsAggResult[0]?.allStandaloneCount || 0);
+
+  // Reconcile per-wallet currentMonthVolume with true Asia/Dhaka current-month verified ledger sums
+  const verifiedByWalletKey = new Map<string, number>();
+  const verifiedUnattributedByProvider = new Map<string, number>();
+  for (const row of curMonthSmsByWallet) {
+    const amt = Number(row.sumAmount || 0);
+    if (amt <= 0) continue;
+    const rawReceiver = row.receiverNumber?.trim() || '';
+    if (rawReceiver) {
+      const key = `${row.provider}:${sanitizePhoneNumber(rawReceiver, row.provider)}`;
+      verifiedByWalletKey.set(key, (verifiedByWalletKey.get(key) ?? 0) + amt);
+    } else {
+      verifiedUnattributedByProvider.set(
+        row.provider,
+        (verifiedUnattributedByProvider.get(row.provider) ?? 0) + amt
+      );
+    }
+  }
+  for (const row of curMonthIntentByProvider) {
+    const prov = row.provider;
+    const amt = Number(row.sumAmount || 0);
+    if (!prov || amt <= 0) continue;
+    verifiedUnattributedByProvider.set(
+      prov,
+      (verifiedUnattributedByProvider.get(prov) ?? 0) + amt
+    );
+  }
+
+  const primaryWalletIdByProvider = new Map<string, string>();
+  const activeCountByProvider = new Map<string, number>();
+  for (const w of walletsOverview.wallets) {
+    if (w.isActive && !w.isPlaceholder) {
+      activeCountByProvider.set(w.provider, (activeCountByProvider.get(w.provider) ?? 0) + 1);
+      if (w.isPrimary || !primaryWalletIdByProvider.has(w.provider)) {
+        primaryWalletIdByProvider.set(w.provider, w.id);
+      }
+    }
+  }
+
+  const reconciledWallets = walletsOverview.wallets.map((w) => {
+    const key = `${w.provider}:${sanitizePhoneNumber(w.walletNumber, w.provider)}`;
+    let computedMonthVol = verifiedByWalletKey.get(key) ?? 0;
+    if (
+      primaryWalletIdByProvider.get(w.provider) === w.id ||
+      activeCountByProvider.get(w.provider) === 1
+    ) {
+      computedMonthVol += verifiedUnattributedByProvider.get(w.provider) ?? 0;
+    }
+    const roundedComputed = round2(computedMonthVol);
+    if (Math.abs(roundedComputed - Number(w.currentMonthVolume || 0)) > 0.009) {
+      return enrichWalletRecord({ ...w, currentMonthVolume: roundedComputed }, walletsOverview.devices);
+    }
+    return w;
+  });
 
   return {
     merchantId,
@@ -891,11 +1015,17 @@ export async function getDeviceStats(
     totalDeviceCount: walletsOverview.summary.totalDeviceCount,
     totalVerifiedVolume,
     verifiedCount,
-    unclaimedCount: Number(smsVolumeResult[0]?.unclaimedCount || 0),
+    unclaimedCount: Number(smsAggResult[0]?.curUnclaimedCount || 0),
     pendingQueueCount: Number(pendingQueueResult[0]?.count || 0),
+    currentMonthKey: bounds.yearMonth,
+    lastMonthKey: bounds.prevYearMonth,
+    lastMonthVerifiedVolume,
+    lastMonthVerifiedCount,
+    allTimeVerifiedVolume,
+    allTimeVerifiedCount,
     recentTransactions,
     devices: walletsOverview.devices,
-    wallets: walletsOverview.wallets,
+    wallets: reconciledWallets,
   };
 }
 

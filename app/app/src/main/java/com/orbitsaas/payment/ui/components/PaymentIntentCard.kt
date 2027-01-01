@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -293,10 +294,12 @@ fun PaymentIntentCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FlowRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (serialNumber != null) {
                             Surface(
@@ -313,8 +316,15 @@ fun PaymentIntentCard(
                                 )
                             }
                         }
-                        ProjectTagChip(projectName = displayAppName)
-                        MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                        ProjectTagChip(
+                            projectName = displayAppName,
+                            modifier = Modifier.widthIn(max = 112.dp)
+                        )
+                        MediumTagChip(
+                            label = mediumLabel,
+                            icon = mediumIcon,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                     }
 
                     Spacer(modifier = Modifier.size(8.dp))
@@ -348,13 +358,22 @@ fun PaymentIntentCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                FlowRow(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ProjectTagChip(projectName = displayAppName)
-                                    MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                                    ProjectTagChip(
+                                        projectName = displayAppName,
+                                        modifier = Modifier.widthIn(max = 112.dp)
+                                    )
+                                    MediumTagChip(
+                                        label = mediumLabel,
+                                        icon = mediumIcon,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
                                 }
 
                                 Spacer(modifier = Modifier.size(8.dp))

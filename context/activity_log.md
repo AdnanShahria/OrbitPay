@@ -605,3 +605,56 @@ Whenever you prompt with `/context update` or execute any major feature:
   - `path/to/file`
 - **Status / Next Steps:** [Current state of implementation]
 ```
+
+
+---
+
+### Session: 2027-01-01 12:38:00 +06:00 — Multi-Device Volume Consistency, Viewport Ratio / Chip Wrapping Fixes & Full-Stack Analytics & Multi-Month History
+
+- **Date / Timestamp:** `2027-01-01 12:38:00 +06:00`
+- **User Prompt:**
+  > Fix monthly volume discrepancies across devices (`49,399.33`, `52,696.33`, `56,212.33`) and `৳0` rollover confusion on Jan 1, fix screen-ratio and wrapping chip layouts (`Ovijatrik` / `Event / Booking` / `9:25 PM`, `SIM Pool` edge clipping), and add a comprehensive **Analytics** tab to both the mobile app and website showing monthly history, daily history, story insights, daily averages, peak order hours, and full searchable history.
+- **Intent Analysis:** Fast-forward local workspace to `origin/main` (`cc3fb09`), fix timezone/local-cache/wallet-drift root causes, normalize Android viewport density & single-line metadata chips, build a native 6-tab bottom bar + `AnalyticsScreen`, and mirror full Analytics & History in the React/BoardUI web portal.
+- **Actions Taken:**
+  1. Fast-forwarded `main` from `65e9a6b` to `cc3fb09` (`v1.0.20` Monitor Mode).
+  2. Added `backend/src/shared/time-bd.ts` (`Asia/Dhaka`, UTC+6 bounds & timestamp normalization helper), updated `backend/src/cron/scheduler.ts` to reset monthly wallet quotas on BD month boundaries, updated `backend/src/features/device/device.service.ts` to return `verifiedTrxIds`, `lastMonth*`, `allTime*`, and reconcile wallet `currentMonthVolume` against current-BD-month verified ledger totals.
+  3. Built `backend/src/features/analytics/{analytics.schema,analytics.service,analytics.routes}.ts`, mounted `/api/v1/analytics/*` in `backend/src/index.ts`, and allow-listed `/^\/api\/v1\/analytics(\/.*)?$/` in `MONITOR_READ_ALLOW_PATTERNS` (`backend/src/shared/middleware.ts`).
+  4. Upgraded Android data/sync layer (`DevicePayloads.kt`, `AnalyticsPayloads.kt`, `OrbitApiClient.kt`, `SmsDao.kt`, `PreferencesManager.kt`, `SyncWorker.kt`, `MainViewModel.kt`) to reconcile `verifiedTrxIds`, cache server stats per merchant, and scope offline local fallback to the current BD month.
+  5. Added viewport-proportional density scaling (`393dp` baseline + `fontScale` clamp) in `Theme.kt`, tightened single-line chips (`OrbitComponents.kt`, `DashboardScreen.kt`, `PaymentIntentCard.kt`, `OrdersScreen.kt`, `UniversalSearchScreen.kt`), renamed Overview's first feed tab to `Recent (%1$d)`, added hero last-month recap & tap-to-Analytics link, and replaced Material3 `NavigationBar` with curved-edge-safe 6-tab `OrbitBottomNavBar` (`MainActivity.kt`).
+  6. Built `AnalyticsViewModel.kt`, `AnalyticsScreen.kt`, and complete EN/BN string parity (`strings_merchant.xml`).
+  7. Built web `useAnalytics.ts`, `MerchantAnalyticsPage.tsx`, updated `useDeviceStats.ts`, `AnalyticsOverview.tsx`, and added `Analytics & History` tab to `frontend/src/App.tsx`.
+- **Files Modified / Created:**
+  - `backend/src/shared/time-bd.ts` (new)
+  - `backend/src/cron/scheduler.ts`
+  - `backend/src/features/device/device.service.ts`
+  - `backend/src/features/analytics/analytics.schema.ts` (new)
+  - `backend/src/features/analytics/analytics.service.ts` (new)
+  - `backend/src/features/analytics/analytics.routes.ts` (new)
+  - `backend/src/index.ts`
+  - `backend/src/shared/middleware.ts`
+  - `app/app/src/main/java/com/orbitsaas/payment/data/remote/DevicePayloads.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/data/remote/AnalyticsPayloads.kt` (new)
+  - `app/app/src/main/java/com/orbitsaas/payment/data/remote/OrbitApiClient.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/data/local/SmsDao.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/data/local/PreferencesManager.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/service/SyncWorker.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/viewmodel/MainViewModel.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/viewmodel/AnalyticsViewModel.kt` (new)
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/analytics/AnalyticsScreen.kt` (new)
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/theme/Theme.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/components/OrbitComponents.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/components/PaymentIntentCard.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/DashboardScreen.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/orders/OrdersScreen.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/search/UniversalSearchScreen.kt`
+  - `app/app/src/main/java/com/orbitsaas/payment/ui/MainActivity.kt`
+  - `app/app/src/main/res/values/strings_merchant.xml`
+  - `app/app/src/main/res/values-bn/strings_merchant.xml`
+  - `frontend/src/features/analytics/useAnalytics.ts` (new)
+  - `frontend/src/features/analytics/MerchantAnalyticsPage.tsx` (new)
+  - `frontend/src/features/device/useDeviceStats.ts`
+  - `frontend/src/features/transactions/AnalyticsOverview.tsx`
+  - `frontend/src/App.tsx`
+  - `context/component.md`
+  - `context/activity_log.md`
+- **Next Steps:** Wait for verification builds to finish; deploy backend+frontend and trigger Android release APK so all companion phones run the unified build.

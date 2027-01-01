@@ -303,6 +303,7 @@ class OrbitApiClient(
             var totalIngested = 0
             var totalAutoVerified = 0
             var totalFlagged = 0
+            val verifiedTrxIds = LinkedHashSet<String>()
             var lastMessage = ""
             for (chunk in items.chunked(INGEST_BATCH_CHUNK_SIZE)) {
                 val chunkRes = ingestSingleChunk(chunk)
@@ -311,6 +312,7 @@ class OrbitApiClient(
                 totalIngested += data.ingestedCount
                 totalAutoVerified += data.autoVerifiedCount
                 totalFlagged += data.flaggedCount
+                verifiedTrxIds.addAll(data.verifiedTrxIds)
                 lastMessage = data.message
             }
             return Result.success(
@@ -319,6 +321,7 @@ class OrbitApiClient(
                     ingestedCount = totalIngested,
                     autoVerifiedCount = totalAutoVerified,
                     flaggedCount = totalFlagged,
+                    verifiedTrxIds = verifiedTrxIds.toList(),
                     message = lastMessage
                 )
             )
@@ -354,6 +357,7 @@ class OrbitApiClient(
                         ingestedCount = data?.ingestedCount ?: 0,
                         autoVerifiedCount = data?.autoVerifiedCount ?: 0,
                         flaggedCount = data?.flaggedCount ?: 0,
+                        verifiedTrxIds = data?.verifiedTrxIds.orEmpty(),
                         message = envelope.message.orEmpty()
                     )
                 } else {
@@ -381,6 +385,78 @@ class OrbitApiClient(
                     envelope.data
                 } else {
                     throw Exception(envelope.error ?: envelope.message ?: "Invalid stats response")
+                }
+            } else {
+                throwHttpException(response)
+            }
+        }
+    }
+
+    /**
+     * Fetches comprehensive Asia/Dhaka analytics (monthly, daily, peak hours, story, breakdowns).
+     */
+    suspend fun fetchAnalyticsOverview(
+        period: String = "this_month",
+        month: String? = null,
+        projectId: String? = null
+    ): Result<AnalyticsOverviewDto> {
+        return runCatching {
+            val url = "$baseUrl/api/v1/analytics/overview"
+            val response: HttpResponse = client.get(url) {
+                applyAuthHeaders()
+                parameter("period", period)
+                if (!month.isNullOrBlank()) parameter("month", month.trim())
+                if (!projectId.isNullOrBlank()) parameter("projectId", projectId.trim())
+            }
+
+            if (response.status.isSuccess()) {
+                val envelope = response.body<ApiEnvelope<AnalyticsOverviewDto>>()
+                if (envelope.success && envelope.data != null) {
+                    envelope.data
+                } else {
+                    throw Exception(envelope.error ?: envelope.message ?: "Invalid analytics response")
+                }
+            } else {
+                throwHttpException(response)
+            }
+        }
+    }
+
+    /**
+     * Fetches paginated multi-month payment or SMS ledger history.
+     */
+    suspend fun fetchAnalyticsHistory(
+        source: String = "payments",
+        period: String = "all_time",
+        month: String? = null,
+        status: String? = null,
+        provider: String? = null,
+        projectId: String? = null,
+        search: String? = null,
+        limit: Int = 30,
+        offset: Int = 0
+    ): Result<AnalyticsHistoryPageDto> {
+        return runCatching {
+            val url = "$baseUrl/api/v1/analytics/history"
+            val response: HttpResponse = client.get(url) {
+                applyAuthHeaders()
+                parameter("source", source)
+                parameter("period", period)
+                parameter("limit", limit)
+                parameter("offset", offset)
+                if (!month.isNullOrBlank()) parameter("month", month.trim())
+                if (!status.isNullOrBlank()) parameter("status", status.trim())
+                if (!provider.isNullOrBlank()) parameter("provider", provider.trim())
+                if (!projectId.isNullOrBlank()) parameter("projectId", projectId.trim())
+                if (!search.isNullOrBlank()) parameter("search", search.trim())
+            }
+
+            if (response.status.isSuccess()) {
+                val envelope = response.body<ApiEnvelope<AnalyticsHistoryPageDto>>()
+                if (envelope.success && envelope.data != null) {
+                    envelope.data
+                } else {
+                    throw Exception(envelope.error ?: envelope.message ?: "Failed to load history")
                 }
             } else {
                 throwHttpException(response)

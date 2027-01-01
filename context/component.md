@@ -10,9 +10,9 @@
 |---|---|
 | **Document** | UI Components, Design System & Screen Inventory |
 | **Status** | Active / Production Implemented |
-| **Last Updated** | 2026-11-25 19:50:00 +06:00 |
-| **Last Prompt / Trigger** | Self-Hosted Cloudflare Push Hub UI, Android WebSocket Diagnostics & Web Admin 3-Tier Messaging Panel (`/spin-subagents`) |
-| **Actions Taken** | Updated Android `DiagnosticsScreen.kt` + `DiagnosticsViewModel.kt` with live `WsPushState` status & Reconnect action, and updated Web Admin `SmsPushPanel.tsx` with 3-tier Push Hub status (`wsDelivered`, `fcmDelivered`, `activeSockets`) and Email OTP fallback readiness. |
+| **Last Updated** | 2027-01-01 12:38:00 +06:00 |
+| **Last Prompt / Trigger** | Fix multi-device monthly volume discrepancies, card chip wrapping / viewport ratio scaling, and build full-stack Analytics & Multi-Month History (Android + Backend + Web) |
+| **Actions Taken** | Added `backend/src/shared/time-bd.ts` (`Asia/Dhaka` UTC+6 bounds) + fixed monthly cron & `getDeviceStats` wallet reconciliation + ingest `verifiedTrxIds`; built `/api/v1/analytics/overview` & `/api/v1/analytics/history` with Monitor Mode read allow-list; added Android viewport-density normalization (`Theme.kt`), single-line chip headers, 6-tab `OrbitBottomNavBar`, cached server stats, `AnalyticsScreen.kt` + `AnalyticsViewModel.kt` (EN/BN); and built Web `MerchantAnalyticsPage.tsx` + `useAnalytics.ts` with Overview last-month recap. |
 
 ---
 
@@ -122,4 +122,6 @@ Every feature directly mirrors its backend counterpart in `backend/src/features/
 | `OnboardingScreen.kt` | 5-step interactive guide covering SMS permissions, Notification Access, Battery Optimization, Android 13/14 Restricted Settings, and SMS Spoof Protection / `READ_SMS` rationale. |
 | `SettingsScreen.kt` | Server URL, Merchant/Device credentials, Foreground Service toggle, Language selector (`System` / `English` / `বাংলা` via `LocaleHelper`), and Extra Trusted Senders input. |
 | `LoginScreen.kt` | Merchant user email/password sign-in with automatic Android device pairing and FCM/inbox rescan kickoff. |
-| `OrbitComponents.kt` | Shared HIG-polished MFS provider dots, BDT tabular formatters, relative timestamps, status pills, and trust warning badges. |
+| `OrbitComponents.kt` | Shared HIG-polished MFS provider dots, BDT tabular formatters, relative timestamps, status pills, single-line metadata chips, and trust warning badges. |
+| `AnalyticsScreen.kt` & `AnalyticsViewModel.kt` | Native 6th-tab Analytics & Multi-Month History module (EN/BN) with BD timezone periods, KPI averages, period story insights, 3-hour peak order chart, weekday/provider/project breakdowns, interactive 12-month & daily charts, and paginated payment/SMS history explorer. |
+| `MerchantAnalyticsPage.tsx` & `useAnalytics.ts` (Web) | BoardUI-styled Analytics & History portal view mirroring the mobile analytics API with clickable monthly bar chart & table, daily chart, peak order hours, weekday/provider share, and filterable history ledger modal. |

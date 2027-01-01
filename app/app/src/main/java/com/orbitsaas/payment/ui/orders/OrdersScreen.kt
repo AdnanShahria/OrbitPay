@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -385,16 +386,20 @@ private fun MerchantOrderCard(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(end = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                                ProjectTagChip(projectName = proj)
+                                ProjectTagChip(
+                                    projectName = proj,
+                                    modifier = Modifier.widthIn(max = 112.dp)
+                                )
                             }
                             MediumTagChip(
                                 label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
-                                icon = if (isLink) Icons.Default.Link else Icons.Default.ShoppingBag
+                                icon = if (isLink) Icons.Default.Link else Icons.Default.ShoppingBag,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
                         TriggerTimeBadge(epochMs = triggerEpochMs)

@@ -18,6 +18,21 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
+data class CachedMerchantStats(
+    val merchantId: String = "",
+    val totalVerifiedVolume: Double = 0.0,
+    val verifiedCount: Int = 0,
+    val unclaimedCount: Int = 0,
+    val currentMonthKey: String = "",
+    val lastMonthKey: String = "",
+    val lastMonthVerifiedVolume: Double = 0.0,
+    val lastMonthVerifiedCount: Int = 0,
+    val allTimeVerifiedVolume: Double = 0.0,
+    val allTimeVerifiedCount: Int = 0,
+    val updatedAtMs: Long = 0L
+)
+
+@Serializable
 data class ConfirmedSimSlot(
     val slotIndex: Int,
     val carrierName: String = "",
@@ -699,6 +714,47 @@ class PreferencesManager(context: Context) {
         _extraTrustedSendersFlow.value = ""
     }
 
+    fun saveCachedMerchantStats(
+        merchantId: String,
+        totalVerifiedVolume: Double,
+        verifiedCount: Int,
+        unclaimedCount: Int,
+        currentMonthKey: String,
+        lastMonthKey: String,
+        lastMonthVerifiedVolume: Double,
+        lastMonthVerifiedCount: Int,
+        allTimeVerifiedVolume: Double,
+        allTimeVerifiedCount: Int
+    ) {
+        if (merchantId.isBlank()) return
+        val snapshot = CachedMerchantStats(
+            merchantId = merchantId,
+            totalVerifiedVolume = totalVerifiedVolume,
+            verifiedCount = verifiedCount,
+            unclaimedCount = unclaimedCount,
+            currentMonthKey = currentMonthKey,
+            lastMonthKey = lastMonthKey,
+            lastMonthVerifiedVolume = lastMonthVerifiedVolume,
+            lastMonthVerifiedCount = lastMonthVerifiedCount,
+            allTimeVerifiedVolume = allTimeVerifiedVolume,
+            allTimeVerifiedCount = allTimeVerifiedCount,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        runCatching {
+            prefs.edit()
+                .putString("${KEY_CACHED_STATS_PREFIX}$merchantId", simJson.encodeToString(snapshot))
+                .apply()
+        }
+    }
+
+    fun loadCachedMerchantStats(merchantId: String): CachedMerchantStats? {
+        if (merchantId.isBlank()) return null
+        val raw = prefs.getString("${KEY_CACHED_STATS_PREFIX}$merchantId", null) ?: return null
+        return runCatching {
+            simJson.decodeFromString<CachedMerchantStats>(raw)
+        }.getOrNull()
+    }
+
     private class InMemorySharedPreferences : SharedPreferences {
         private val data = ConcurrentHashMap<String, Any?>()
         private val listeners: MutableSet<SharedPreferences.OnSharedPreferenceChangeListener> =
@@ -971,5 +1027,6 @@ class PreferencesManager(context: Context) {
         private const val KEY_LAST_MONITOR_MERCHANT_ID = "last_monitor_merchant_id"
         private const val KEY_IMPERSONATION_SESSION_ID = "impersonation_session_id"
         private const val KEY_CACHED_MONITOR_PROJECTS_JSON = "cached_monitor_projects_json"
+        private const val KEY_CACHED_STATS_PREFIX = "cached_merchant_stats_"
     }
 }

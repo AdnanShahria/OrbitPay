@@ -7,10 +7,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 
 val LocalOrbitDarkTheme = staticCompositionLocalOf { false }
@@ -105,7 +109,22 @@ fun OrbitPaymentTheme(
         }
     }
 
-    CompositionLocalProvider(LocalOrbitDarkTheme provides darkTheme) {
+    val configuration = LocalConfiguration.current
+    val baseDensity = LocalDensity.current
+    val screenWidthDp = configuration.screenWidthDp.takeIf { it > 0 } ?: 393
+    val widthScale = (screenWidthDp / 393f).coerceIn(0.86f, 1.08f)
+    val clampedFontScale = baseDensity.fontScale.coerceIn(0.92f, 1.04f)
+    val adaptedDensity = remember(baseDensity.density, widthScale, clampedFontScale) {
+        Density(
+            density = baseDensity.density * widthScale,
+            fontScale = clampedFontScale
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalOrbitDarkTheme provides darkTheme,
+        LocalDensity provides adaptedDensity
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

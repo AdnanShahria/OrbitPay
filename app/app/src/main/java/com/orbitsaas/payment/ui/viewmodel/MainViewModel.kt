@@ -61,6 +61,13 @@ data class DashboardUiState(
     val totalVerifiedVolume: Double = 0.0,
     val verifiedCount: Int = 0,
     val unclaimedCount: Int = 0,
+    val currentMonthKey: String = "",
+    val lastMonthKey: String = "",
+    val lastMonthVerifiedVolume: Double = 0.0,
+    val lastMonthVerifiedCount: Int = 0,
+    val allTimeVerifiedVolume: Double = 0.0,
+    val allTimeVerifiedCount: Int = 0,
+    val hasServerStats: Boolean = false,
     val pendingUploadCount: Int = 0,
     val transactions: List<SmsEntity> = emptyList(),
     val orders: List<MerchantOrderDto> = emptyList(),
@@ -134,6 +141,15 @@ private data class MonitorUiBundle(
     val shouldOpenSwitcher: Boolean
 )
 
+private data class ServerPeriodStats(
+    val currentMonthKey: String = "",
+    val lastMonthKey: String = "",
+    val lastMonthVerifiedVolume: Double = 0.0,
+    val lastMonthVerifiedCount: Int = 0,
+    val allTimeVerifiedVolume: Double = 0.0,
+    val allTimeVerifiedCount: Int = 0
+)
+
 private data class DeviceTelemetryBundle(
     val onlineDeviceCount: Int,
     val totalDeviceCount: Int,
@@ -141,7 +157,8 @@ private data class DeviceTelemetryBundle(
     val wallets: List<WalletRotationDto>,
     val serverTotalVerifiedVolume: Double? = null,
     val serverVerifiedCount: Int? = null,
-    val serverUnclaimedCount: Int? = null
+    val serverUnclaimedCount: Int? = null,
+    val periodStats: ServerPeriodStats = ServerPeriodStats()
 )
 
 private data class MerchantModulesBundle(
@@ -224,6 +241,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _serverTotalVerifiedVolume = MutableStateFlow<Double?>(null)
     private val _serverVerifiedCount = MutableStateFlow<Int?>(null)
     private val _serverUnclaimedCount = MutableStateFlow<Int?>(null)
+    private val _serverPeriodStats = MutableStateFlow(ServerPeriodStats())
     private val _walletSummary = MutableStateFlow(WalletsOverviewSummaryDto())
     private val _isWalletsLoading = MutableStateFlow(false)
     private val _isWalletMutating = MutableStateFlow(false)
@@ -264,9 +282,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .getRecentTransactions(50)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Flow of local aggregated stats
+    // Flow of local aggregated stats (scoped to current Asia/Dhaka month so offline fallback never shows all-time sum)
+    private val currentBdMonthStartMs: Long = run {
+        val tz = java.util.TimeZone.getTimeZone("Asia/Dhaka")
+        val cal = java.util.Calendar.getInstance(tz)
+        cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        cal.timeInMillis
+    }
     private val statsFlow = database.smsDao()
-        .getStatsSummaryFlow()
+        .getMonthlyStatsSummaryFlow(currentBdMonthStartMs)
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
@@ -329,12 +357,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(_onlineDeviceCount, _totalDeviceCount, _connectedDevices, _wallets) { onlineCount, totalCount, devices, wallets ->
             DeviceTelemetryBundle(onlineCount, totalCount, devices, wallets)
         },
-        combine(_serverTotalVerifiedVolume, _serverVerifiedCount, _serverUnclaimedCount, ::Triple)
-    ) { base, (serverVol, serverVerifiedCnt, serverUnclaimedCnt) ->
+        combine(_serverTotalVerifiedVolume, _serverVerifiedCount, _serverUnclaimedCount, _serverPeriodStats) { serverVol, serverVerifiedCnt, serverUnclaimedCnt, periodStats ->
+            Pair(Triple(serverVol, serverVerifiedCnt, serverUnclaimedCnt), periodStats)
+        }
+    ) { base, (counts, periodStats) ->
         base.copy(
-            serverTotalVerifiedVolume = serverVol,
-            serverVerifiedCount = serverVerifiedCnt,
-            serverUnclaimedCount = serverUnclaimedCnt
+            serverTotalVerifiedVolume = counts.first,
+            serverVerifiedCount = counts.second,
+            serverUnclaimedCount = counts.third,
+            periodStats = periodStats
         )
     }
 
@@ -429,6 +460,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalVerifiedVolume = telemetry.serverTotalVerifiedVolume ?: if (mPrefs.isMonitorMode) 0.0 else stats.totalVerifiedVolume,
             verifiedCount = telemetry.serverVerifiedCount ?: if (mPrefs.isMonitorMode) 0 else stats.verifiedCount,
             unclaimedCount = telemetry.serverUnclaimedCount ?: if (mPrefs.isMonitorMode) 0 else stats.unclaimedCount,
+            currentMonthKey = telemetry.periodStats.currentMonthKey,
+            lastMonthKey = telemetry.periodStats.lastMonthKey,
+            lastMonthVerifiedVolume = telemetry.periodStats.lastMonthVerifiedVolume,
+            lastMonthVerifiedCount = telemetry.periodStats.lastMonthVerifiedCount,
+            allTimeVerifiedVolume = telemetry.periodStats.allTimeVerifiedVolume,
+            allTimeVerifiedCount = telemetry.periodStats.allTimeVerifiedCount,
+            hasServerStats = telemetry.serverTotalVerifiedVolume != null,
             pendingUploadCount = if (mPrefs.isMonitorMode) 0 else stats.pendingCount,
             transactions = if (mPrefs.isMonitorMode) emptyList() else transactions,
             orders = ordersBundle.orders,
@@ -511,6 +549,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         registerNetworkCallback()
         if (preferences.isMonitorMode) {
+            hydrateCachedStats(preferences.impersonatedMerchantId)
             loadCachedMonitorMerchants()
             refreshMonitorMerchants(force = true)
             if (preferences.impersonatedMerchantId.isNotBlank() && preferences.authToken.isNotBlank()) {
@@ -524,6 +563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _shouldOpenMerchantSwitcher.value = true
             }
         } else {
+            hydrateCachedStats(preferences.merchantId)
             refreshStatsFromServer()
             refreshOrders()
             refreshPaymentIntents()
@@ -533,6 +573,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshPreflight()
         }
         observePushRefreshEvents()
+    }
+
+    private fun hydrateCachedStats(merchantId: String) {
+        val cached = preferences.loadCachedMerchantStats(merchantId) ?: return
+        _serverTotalVerifiedVolume.value = cached.totalVerifiedVolume
+        _serverVerifiedCount.value = cached.verifiedCount
+        _serverUnclaimedCount.value = cached.unclaimedCount
+        _serverPeriodStats.value = ServerPeriodStats(
+            currentMonthKey = cached.currentMonthKey,
+            lastMonthKey = cached.lastMonthKey,
+            lastMonthVerifiedVolume = cached.lastMonthVerifiedVolume,
+            lastMonthVerifiedCount = cached.lastMonthVerifiedCount,
+            allTimeVerifiedVolume = cached.allTimeVerifiedVolume,
+            allTimeVerifiedCount = cached.allTimeVerifiedCount
+        )
+    }
+
+    private suspend fun applyServerStatsSnapshot(stats: com.orbitsaas.payment.data.remote.DeviceStatsResponse) {
+        _onlineDeviceCount.value = stats.onlineDeviceCount
+        _totalDeviceCount.value = stats.totalDeviceCount
+        _connectedDevices.value = stats.devices
+        _wallets.value = stats.wallets
+        _serverTotalVerifiedVolume.value = stats.totalVerifiedVolume
+        _serverVerifiedCount.value = stats.verifiedCount
+        _serverUnclaimedCount.value = stats.unclaimedCount
+        _serverPeriodStats.value = ServerPeriodStats(
+            currentMonthKey = stats.currentMonthKey,
+            lastMonthKey = stats.lastMonthKey,
+            lastMonthVerifiedVolume = stats.lastMonthVerifiedVolume,
+            lastMonthVerifiedCount = stats.lastMonthVerifiedCount,
+            allTimeVerifiedVolume = stats.allTimeVerifiedVolume,
+            allTimeVerifiedCount = stats.allTimeVerifiedCount
+        )
+        if (stats.merchantId.isNotBlank()) {
+            preferences.saveCachedMerchantStats(
+                merchantId = stats.merchantId,
+                totalVerifiedVolume = stats.totalVerifiedVolume,
+                verifiedCount = stats.verifiedCount,
+                unclaimedCount = stats.unclaimedCount,
+                currentMonthKey = stats.currentMonthKey,
+                lastMonthKey = stats.lastMonthKey,
+                lastMonthVerifiedVolume = stats.lastMonthVerifiedVolume,
+                lastMonthVerifiedCount = stats.lastMonthVerifiedCount,
+                allTimeVerifiedVolume = stats.allTimeVerifiedVolume,
+                allTimeVerifiedCount = stats.allTimeVerifiedCount
+            )
+        }
+        if (!preferences.isMonitorMode) {
+            val verifiedTrxIds = stats.recentTransactions
+                .filter { it.status == "VERIFIED" || it.status == "MANUAL_VERIFIED" }
+                .map { it.trxId.trim().uppercase() }
+                .filter { it.isNotBlank() }
+            if (verifiedTrxIds.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    verifiedTrxIds.chunked(50).forEach { trxChunk ->
+                        database.smsDao().markVerifiedTrxIds(trxChunk)
+                    }
+                }
+            }
+        }
     }
 
     private fun observePushRefreshEvents() {
@@ -705,6 +805,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _serverTotalVerifiedVolume.value = null
         _serverVerifiedCount.value = null
         _serverUnclaimedCount.value = null
+        _serverPeriodStats.value = ServerPeriodStats()
         _walletSummary.value = WalletsOverviewSummaryDto()
         _isWalletsLoading.value = false
         _isWalletMutating.value = false
@@ -884,6 +985,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 preferences.deviceKey = ""
 
                 clearMerchantInMemoryState()
+                hydrateCachedStats(data.merchant.id)
                 _shouldOpenMerchantSwitcher.value = false
                 _switchMerchantError.value = null
                 _isSwitchingMerchant.value = false
@@ -1362,6 +1464,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (result.isSuccess) {
                                 val res = result.getOrThrow()
                                 database.smsDao().markUploaded(chunk.map { it.id })
+                                if (res.verifiedTrxIds.isNotEmpty()) {
+                                    res.verifiedTrxIds.chunked(50).forEach { trxChunk ->
+                                        database.smsDao().markVerifiedTrxIds(trxChunk)
+                                    }
+                                }
                                 uploadedCount += chunk.size
                                 autoVerifiedTotal += res.autoVerifiedCount
                             } else {
@@ -1392,13 +1499,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (stats.storeName.isNotBlank() && preferences.storeName.isBlank()) {
                                 preferences.storeName = stats.storeName
                             }
-                            _onlineDeviceCount.value = stats.onlineDeviceCount
-                            _totalDeviceCount.value = stats.totalDeviceCount
-                            _connectedDevices.value = stats.devices
-                            _wallets.value = stats.wallets
-                            _serverTotalVerifiedVolume.value = stats.totalVerifiedVolume
-                            _serverVerifiedCount.value = stats.verifiedCount
-                            _serverUnclaimedCount.value = stats.unclaimedCount
+                            applyServerStatsSnapshot(stats)
                             Log.d(TAG, "Backend stats refreshed: verified=${stats.verifiedCount}, vol=${stats.totalVerifiedVolume}")
                         }.onFailure { err ->
                             if (err is UnauthorizedException) {
@@ -1461,13 +1562,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!preferences.isMonitorMode && stats.storeName.isNotBlank() && preferences.storeName.isBlank()) {
                     preferences.storeName = stats.storeName
                 }
-                _onlineDeviceCount.value = stats.onlineDeviceCount
-                _totalDeviceCount.value = stats.totalDeviceCount
-                _connectedDevices.value = stats.devices
-                _wallets.value = stats.wallets
-                _serverTotalVerifiedVolume.value = stats.totalVerifiedVolume
-                _serverVerifiedCount.value = stats.verifiedCount
-                _serverUnclaimedCount.value = stats.unclaimedCount
+                applyServerStatsSnapshot(stats)
             }.onFailure { err ->
                 if (err is UnauthorizedException) {
                     handleUnauthorized(err.message)

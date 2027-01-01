@@ -10,25 +10,35 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,14 +52,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,6 +81,7 @@ import com.orbitsaas.payment.service.ForegroundPushManager
 import com.orbitsaas.payment.service.PersistentOrderAlertManager
 import com.orbitsaas.payment.service.SilentWatchdogScheduler
 import com.orbitsaas.payment.service.StickyForegroundService
+import com.orbitsaas.payment.ui.analytics.AnalyticsScreen
 import com.orbitsaas.payment.ui.components.MerchantSwitcherSheet
 import com.orbitsaas.payment.ui.components.MonitorStatusStrip
 import com.orbitsaas.payment.ui.diagnostics.DiagnosticsScreen
@@ -228,6 +244,7 @@ sealed class Screen(val route: String) {
     data object Verify : Screen("verify")
     data object Links : Screen("links")
     data object Orders : Screen("orders")
+    data object Analytics : Screen("analytics")
     data object Wallets : Screen("wallets")
     data object History : Screen("history")
     data object Diagnostics : Screen("diagnostics")
@@ -248,6 +265,7 @@ private val bottomNavDestinations = listOf(
     BottomNavDestination(Screen.Verify.route, R.string.nav_payments, Icons.AutoMirrored.Filled.FactCheck),
     BottomNavDestination(Screen.Links.route, R.string.nav_links, Icons.Default.Link),
     BottomNavDestination(Screen.Orders.route, R.string.nav_orders, Icons.Default.ShoppingBag),
+    BottomNavDestination(Screen.Analytics.route, R.string.nav_analytics, Icons.Default.BarChart),
     BottomNavDestination(Screen.Wallets.route, R.string.nav_sim_pool, Icons.Default.AccountBalanceWallet)
 )
 
@@ -256,6 +274,7 @@ private val loggedInRoutes = setOf(
     Screen.Verify.route,
     Screen.Links.route,
     Screen.Orders.route,
+    Screen.Analytics.route,
     Screen.Wallets.route
 )
 
@@ -324,6 +343,7 @@ fun OrbitPaymentApp(
                 Screen.Verify.route,
                 Screen.Links.route,
                 Screen.Orders.route,
+                Screen.Analytics.route,
                 Screen.Wallets.route,
                 Screen.Diagnostics.route
             ) || (activeRoute == Screen.Settings.route && previousRoute != Screen.Login.route)
@@ -378,53 +398,15 @@ fun OrbitPaymentApp(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
-                Column {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp
-                    ) {
-                        bottomNavDestinations.forEach { destination ->
-                            val selected = currentRoute == destination.route
-                            val label = stringResource(destination.labelRes)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        navigateTopLevel(destination.route)
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = destination.icon,
-                                        contentDescription = label,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                alwaysShowLabel = true,
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            )
+                OrbitBottomNavBar(
+                    destinations = bottomNavDestinations,
+                    currentRoute = currentRoute,
+                    onNavigate = { route ->
+                        if (currentRoute != route) {
+                            navigateTopLevel(route)
                         }
                     }
-                }
+                )
             }
         }
     ) { innerPadding ->
@@ -473,6 +455,7 @@ fun OrbitPaymentApp(
                     onRefreshIntents = { viewModel.refreshPaymentIntents() },
                     onClearFocusedIntent = { viewModel.clearFocusedPaymentIntent() },
                     onOpenDiagnostics = navigateToDiagnostics,
+                    onOpenAnalytics = { navigateTopLevel(Screen.Analytics.route) },
                     onSearchClick = navigateToSearch,
                     onSwitchMerchantClick = openMerchantSwitcher
                 )
@@ -552,6 +535,15 @@ fun OrbitPaymentApp(
                         viewModel.performOrderAction(externalOrderId, action)
                     },
                     onClearFeedback = { viewModel.clearFeedbackMessage() },
+                    onSearchClick = navigateToSearch
+                )
+            }
+
+            composable(Screen.Analytics.route) {
+                AnalyticsScreen(
+                    storeName = uiState.storeName,
+                    merchantId = uiState.merchantId,
+                    merchantSwitchVersion = uiState.merchantSwitchVersion,
                     onSearchClick = navigateToSearch
                 )
             }
@@ -782,5 +774,93 @@ fun OrbitPaymentApp(
                 AppUpdateManager.dismissSoftUpdate()
             }
         )
+    }
+}
+
+@Composable
+private fun OrbitBottomNavBar(
+    destinations: List<BottomNavDestination>,
+    currentRoute: String?,
+    onNavigate: (String) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outline
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                destinations.forEach { destination ->
+                    val selected = currentRoute == destination.route
+                    val label = stringResource(destination.labelRes)
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onNavigate(destination.route) }
+                            )
+                            .padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = destination.icon,
+                                contentDescription = label,
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 1.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

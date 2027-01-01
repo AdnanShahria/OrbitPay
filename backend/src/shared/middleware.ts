@@ -245,6 +245,7 @@ const MONITOR_ALWAYS_BLOCKED_PATTERNS: readonly RegExp[] = [
 
 const MONITOR_READ_ALLOW_PATTERNS: readonly RegExp[] = [
   /^\/api\/v1\/device\/(stats|devices|transactions|queue|sync|orders|preflight)$/,
+  /^\/api\/v1\/analytics(\/.*)?$/,
   /^\/api\/v1\/orders(\/[^/]+)?$/,
   /^\/api\/v1\/transactions(\/queue)?$/,
   /^\/api\/v1\/payment-intents(\/[^/]+)?$/,

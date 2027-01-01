@@ -83,6 +83,11 @@ class SyncWorker(
                     if (result.isSuccess) {
                         val response = result.getOrThrow()
                         database.smsDao().markUploaded(chunk.map { it.id })
+                        if (response.verifiedTrxIds.isNotEmpty()) {
+                            response.verifiedTrxIds.chunked(50).forEach { trxChunk ->
+                                database.smsDao().markVerifiedTrxIds(trxChunk)
+                            }
+                        }
                         totalUploaded += chunk.size
                         totalAutoVerified += response.autoVerifiedCount
                         totalFlagged += response.flaggedCount
@@ -114,6 +119,31 @@ class SyncWorker(
                 pendingUploads.isNotEmpty()
             if (shouldFetchStats) {
                 val statsRes = apiClient.fetchStats()
+                statsRes.onSuccess { stats ->
+                    val verifiedFromServer = stats.recentTransactions
+                        .filter { it.status == "VERIFIED" || it.status == "MANUAL_VERIFIED" }
+                        .map { it.trxId.trim().uppercase() }
+                        .filter { it.isNotBlank() }
+                    if (verifiedFromServer.isNotEmpty()) {
+                        verifiedFromServer.chunked(50).forEach { trxChunk ->
+                            database.smsDao().markVerifiedTrxIds(trxChunk)
+                        }
+                    }
+                    if (stats.merchantId.isNotBlank()) {
+                        preferencesManager.saveCachedMerchantStats(
+                            merchantId = stats.merchantId,
+                            totalVerifiedVolume = stats.totalVerifiedVolume,
+                            verifiedCount = stats.verifiedCount,
+                            unclaimedCount = stats.unclaimedCount,
+                            currentMonthKey = stats.currentMonthKey,
+                            lastMonthKey = stats.lastMonthKey,
+                            lastMonthVerifiedVolume = stats.lastMonthVerifiedVolume,
+                            lastMonthVerifiedCount = stats.lastMonthVerifiedCount,
+                            allTimeVerifiedVolume = stats.allTimeVerifiedVolume,
+                            allTimeVerifiedCount = stats.allTimeVerifiedCount
+                        )
+                    }
+                }
                 if (statsRes.exceptionOrNull() is UnauthorizedException) {
                     Log.w(TAG, "Background stats returned 401 Unauthorized; clearing stale session.")
                     preferencesManager.clearAuthSession()

@@ -5,6 +5,7 @@
     <string name="nav_payments">Payments</string>
     <string name="nav_links">Links</string>
     <string name="nav_orders">Orders</string>
+    <string name="nav_analytics">Analytics</string>
     <string name="nav_sim_pool">SIM Pool</string>
 
     <!-- Merchant Onboarding: Step 1 (How ORBIT Pay Works) -->
@@ -186,4 +187,72 @@
     <string name="search_suggestions_title">Quick filters</string>
     <string name="search_empty_title">No results for "%1$s"</string>
     <string name="search_empty_desc">Try searching by TrxID, phone number, customer name, project name, amount, or payment link title.</string>
+
+    <!-- Dashboard Hero Recap & Tab Fix -->
+    <string name="dashboard_tab_recent">Recent (%1$d)</string>
+    <string name="dashboard_last_month_recap">Last month: %1$s (%2$d verified)</string>
+    <string name="dashboard_all_time_count_recap">All-time: %1$d verified</string>
+    <string name="dashboard_view_analytics">Analytics</string>
+
+    <!-- Analytics & Multi-Month History -->
+    <string name="analytics_title">Analytics</string>
+    <string name="analytics_subtitle_tz">BD Time (UTC+6)</string>
+    <string name="analytics_period_this_month">This Month</string>
+    <string name="analytics_period_last_month">Last Month</string>
+    <string name="analytics_period_30d">30 Days</string>
+    <string name="analytics_period_90d">90 Days</string>
+    <string name="analytics_period_all_time">All Time</string>
+    <string name="analytics_section_insights">Insights</string>
+    <string name="analytics_section_monthly">Monthly</string>
+    <string name="analytics_section_history">History</string>
+    <string name="analytics_verified_volume">Verified volume</string>
+    <string name="analytics_vs_prev_period">%1$s vs previous</string>
+    <string name="analytics_all_time_total">All-time: %1$s (%2$d)</string>
+    <string name="analytics_last_month_label">Last month: %1$s (%2$d)</string>
+    <string name="analytics_kpi_daily_avg">Daily avg</string>
+    <string name="analytics_kpi_daily_avg_hint">%1$d active days</string>
+    <string name="analytics_kpi_daily_orders">Avg orders / day</string>
+    <string name="analytics_kpi_daily_payments_hint">%1$s payments/day</string>
+    <string name="analytics_kpi_avg_ticket">Avg order value</string>
+    <string name="analytics_kpi_avg_ticket_hint">%1$d verified</string>
+    <string name="analytics_kpi_auto_rate">Auto-verify rate</string>
+    <string name="analytics_kpi_auto_manual_hint">%1$d auto · %2$d manual</string>
+    <string name="analytics_story_title">Period story</string>
+    <string name="analytics_story_empty">Verified activity in this period will generate automatic insights here.</string>
+    <string name="analytics_story_best_day">Best day: %1$s with %2$s (%3$d verified)</string>
+    <string name="analytics_story_peak_window">Most active order time: %1$s (%2$d orders/payments)</string>
+    <string name="analytics_story_busiest_day">Busiest weekday: %1$s (%2$s)</string>
+    <string name="analytics_story_top_provider">Top provider: %1$s with %2$s%% share (%3$s)</string>
+    <string name="analytics_story_top_project">Top store: %1$s with %2$s%% share (%3$s)</string>
+    <string name="analytics_story_new_month_recap">New month started. Last month closed at %1$s (%2$d verified).</string>
+    <string name="analytics_peak_hours_title">Most active order hours</string>
+    <string name="analytics_peak_hours_subtitle">3-hour blocks · Asia/Dhaka time</string>
+    <string name="analytics_peak_badge">Peak: %1$s</string>
+    <string name="analytics_weekday_title">Weekday activity</string>
+    <string name="analytics_providers_title">MFS provider share</string>
+    <string name="analytics_projects_title">Store / project share</string>
+    <string name="analytics_monthly_chart_title">12-month history</string>
+    <string name="analytics_monthly_chart_hint">Tap a month to inspect daily &amp; full history</string>
+    <string name="analytics_daily_chart_title">Daily breakdown</string>
+    <string name="analytics_daily_meta">%1$d verified · %2$d orders</string>
+    <string name="analytics_daily_unclaimed">%1$d unclaimed</string>
+    <string name="analytics_monthly_meta">%1$d verified · %2$d orders · Avg %3$s/day</string>
+    <string name="analytics_history_source_payments">Payments</string>
+    <string name="analytics_history_source_sms">SMS Ledger</string>
+    <string name="analytics_history_search_hint">Search TrxID, customer, phone, order…</string>
+    <string name="analytics_history_summary">%1$d records · Verified %2$s (%3$d)</string>
+    <string name="analytics_history_empty">No records match the selected period and filters.</string>
+    <string name="analytics_history_load_more">Load more (%1$d of %2$d)</string>
+    <string name="analytics_filter_manual_review">Review</string>
+    <string name="analytics_filter_rejected">Rejected</string>
+    <string name="analytics_detail_copy_trx">Copy TrxID</string>
+    <string name="analytics_detail_copied">TrxID copied</string>
+    <string name="analytics_detail_raw_sms">Raw SMS</string>
+    <string name="analytics_detail_sender">Sender</string>
+    <string name="analytics_detail_receiver">Receiver SIM</string>
+    <string name="analytics_detail_reference">Reference</string>
+    <string name="analytics_detail_resolution">Resolution</string>
+    <string name="analytics_detail_verified_at">Verified at</string>
+    <string name="analytics_error_title">Unable to load analytics</string>
+    <string name="analytics_retry">Retry</string>
 </resources>

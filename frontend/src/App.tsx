@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { DeviceLiveBadge } from '@/features/device/DeviceLiveBadge';
 import { AnalyticsOverview } from '@/features/transactions/AnalyticsOverview';
+import { MerchantAnalyticsPage } from '@/features/analytics/MerchantAnalyticsPage';
 import { TransactionTable } from '@/features/transactions/TransactionTable';
 import { WalletManager } from '@/features/wallets/WalletManager';
 import { useWallets } from '@/features/wallets/useWallets';
@@ -49,12 +50,14 @@ import {
   RiLogoutBoxRLine,
   RiUser3Line,
   RiBankCardLine,
+  RiBarChartBoxLine,
   RiLinksLine,
   RiShieldCheckLine,
 } from '@remixicon/react';
 
 export type PortalTab =
   | 'overview'
+  | 'analytics'
   | 'payments'
   | 'payment_links'
   | 'orders'
@@ -68,6 +71,7 @@ const ALL_NAV_ITEMS: Array<{
   requiresEcommerceModule?: boolean;
 }> = [
   { id: 'overview', label: 'Overview', icon: RiLayoutGridLine },
+  { id: 'analytics', label: 'Analytics & History', icon: RiBarChartBoxLine },
   { id: 'payments', label: 'Universal Payments', icon: RiBankCardLine },
   { id: 'payment_links', label: 'Payment Links', icon: RiLinksLine },
   {
@@ -629,10 +633,10 @@ function AuthenticatedMerchantPortal({ onEnterAdmin }: { onEnterAdmin: () => voi
                     <Button
                       variant="ghost"
                       size="small"
-                      onClick={() => setActiveTab('setup')}
+                      onClick={() => setActiveTab('analytics')}
                       trailingIcon={RiExternalLinkLine}
                     >
-                      View full ledger
+                      View analytics &amp; history
                     </Button>
                   </div>
                   <TransactionTable />
@@ -730,6 +734,8 @@ function AuthenticatedMerchantPortal({ onEnterAdmin }: { onEnterAdmin: () => voi
               </div>
             </div>
           )}
+
+          {activeTab === 'analytics' && <MerchantAnalyticsPage merchantId={merchantId} />}
 
           {activeTab === 'payments' && <PaymentIntentsManager />}
 

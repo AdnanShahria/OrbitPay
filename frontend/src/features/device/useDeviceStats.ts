@@ -8,6 +8,12 @@ export interface DeviceStats {
   verifiedCount: number;
   unclaimedCount: number;
   pendingQueueCount: number;
+  currentMonthKey?: string;
+  lastMonthKey?: string;
+  lastMonthVerifiedVolume?: number;
+  lastMonthVerifiedCount?: number;
+  allTimeVerifiedVolume?: number;
+  allTimeVerifiedCount?: number;
   lastSeenAt: string | null;
   isOnline: boolean;
   batteryLevel?: number;
@@ -31,6 +37,12 @@ export function useDeviceStats(merchantId?: string) {
         verifiedCount: Number(data.verifiedCount || 0),
         unclaimedCount: Number(data.unclaimedCount || 0),
         pendingQueueCount: Number(data.pendingQueueCount || 0),
+        currentMonthKey: data.currentMonthKey,
+        lastMonthKey: data.lastMonthKey,
+        lastMonthVerifiedVolume: Number(data.lastMonthVerifiedVolume || 0),
+        lastMonthVerifiedCount: Number(data.lastMonthVerifiedCount || 0),
+        allTimeVerifiedVolume: Number(data.allTimeVerifiedVolume || 0),
+        allTimeVerifiedCount: Number(data.allTimeVerifiedCount || 0),
         lastSeenAt: data.lastSeenAt ?? null,
         isOnline: data.isOnline ?? computedOnline,
         batteryLevel: data.batteryLevel,

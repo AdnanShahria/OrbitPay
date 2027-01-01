@@ -36,7 +36,8 @@ data class IngestSmsBatchRequest(
 data class IngestData(
     val ingestedCount: Int = 0,
     val autoVerifiedCount: Int = 0,
-    val flaggedCount: Int = 0
+    val flaggedCount: Int = 0,
+    val verifiedTrxIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -45,6 +46,7 @@ data class IngestResponse(
     val ingestedCount: Int = 0,
     val autoVerifiedCount: Int = 0,
     val flaggedCount: Int = 0,
+    val verifiedTrxIds: List<String> = emptyList(),
     val message: String = ""
 )
 
@@ -109,6 +111,12 @@ data class DeviceStatsResponse(
     val verifiedCount: Int = 0,
     val unclaimedCount: Int = 0,
     val pendingQueueCount: Int = 0,
+    val currentMonthKey: String = "",
+    val lastMonthKey: String = "",
+    val lastMonthVerifiedVolume: Double = 0.0,
+    val lastMonthVerifiedCount: Int = 0,
+    val allTimeVerifiedVolume: Double = 0.0,
+    val allTimeVerifiedCount: Int = 0,
     val recentTransactions: List<RecentTransactionDto> = emptyList(),
     val devices: List<ConnectedDeviceDto> = emptyList(),
     val wallets: List<WalletRotationDto> = emptyList()

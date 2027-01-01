@@ -25,6 +25,7 @@ import otpRoutes from './features/otp/otp.routes';
 import { paymentIntentsRoutes, paymentsRoutes } from './features/payments/payments.routes';
 import paymentLinksRoutes from './features/payment-links/payment-links.routes';
 import projectsRoutes from './features/projects/projects.routes';
+import analyticsRoutes from './features/analytics/analytics.routes';
 import { getPlatformSettings } from './features/admin/platform-settings.service';
 import { routerRoutes } from './router';
 import { processWebhookRetries } from './features/webhooks/webhook.dispatcher';
@@ -89,6 +90,12 @@ app.use('/api/v1/merchants/*', async (c, next) => {
   c.header('Pragma', 'no-cache');
   c.header('Expires', '0');
 });
+app.use('/api/v1/analytics/*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  c.header('Pragma', 'no-cache');
+  c.header('Expires', '0');
+});
 
 // 3. Global Error Handling
 app.onError(errorHandler);
@@ -131,6 +138,7 @@ app.route('/api/v1/checkout', checkoutRoutes);
 app.route('/api/v1/device', deviceRoutes);
 app.route('/api/v1/wallets', walletsRoutes);
 app.route('/api/v1/transactions', transactionsRoutes);
+app.route('/api/v1/analytics', analyticsRoutes);
 app.route('/api/v1/merchants', merchantsRoutes);
 app.route('/api/v1/realtime', realtimeRoutes);
 app.route('/api/v1/otp', otpRoutes);

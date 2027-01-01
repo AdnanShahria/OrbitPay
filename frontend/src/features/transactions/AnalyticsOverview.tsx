@@ -20,7 +20,7 @@ export function AnalyticsOverview({ merchantId }: { merchantId?: string }) {
         className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
         {Array.from({ length: 4 }, (_, index) => (
-          <Skeleton key={index} className="h-[156px] w-full rounded-3xl" />
+          <Skeleton key={index} className="h-39 w-full rounded-3xl" />
         ))}
       </div>
     );
@@ -30,17 +30,23 @@ export function AnalyticsOverview({ merchantId }: { merchantId?: string }) {
   const verifiedCount = stats?.verifiedCount ?? 0;
   const totalVolume = stats?.totalVerifiedVolume ?? 0;
   const pendingQueueCount = stats?.pendingQueueCount ?? 0;
+  const lastMonthVol = stats?.lastMonthVerifiedVolume ?? 0;
+  const lastMonthCount = stats?.lastMonthVerifiedCount ?? 0;
+  const lastMonthCaption =
+    lastMonthVol > 0
+      ? `Last month: ${formatBDT(lastMonthVol)} (${lastMonthCount})`
+      : 'This calendar month (BD time)';
 
   const metrics: Stat[] = [
     {
       icon: RiLineChartLine,
       label: 'Total verified volume',
       value: formatBDT(totalVolume),
-      delta: totalVolume > 0 ? 'Live' : 'No volume yet',
+      delta: totalVolume > 0 ? 'Live' : lastMonthVol > 0 ? 'New month' : 'No volume yet',
       deltaColor: totalVolume > 0 ? 'lime' : 'neutral',
       tone: 'neutral',
-      caption: 'This calendar month',
-      hint: 'Gross verified BDT volume matched across all MFS SIMs this month.',
+      caption: lastMonthCaption,
+      hint: 'Gross verified BDT volume matched across all MFS SIMs this Bangladesh calendar month.',
     },
     {
       icon: RiCheckboxCircleLine,

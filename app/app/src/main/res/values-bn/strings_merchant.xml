@@ -5,6 +5,7 @@
     <string name="nav_payments">পেমেন্ট</string>
     <string name="nav_links">লিংক</string>
     <string name="nav_orders">অর্ডার</string>
+    <string name="nav_analytics">অ্যানালিটিক্স</string>
     <string name="nav_sim_pool">সিম পুল</string>
 
     <!-- Merchant Onboarding: Step 1 (How ORBIT Pay Works) -->
@@ -186,4 +187,72 @@
     <string name="search_suggestions_title">দ্রুত ফিল্টার</string>
     <string name="search_empty_title">"%1$s"-এর কোনো ফলাফল পাওয়া যায়নি</string>
     <string name="search_empty_desc">TrxID, মোবাইল নম্বর, গ্রাহকের নাম, প্রজেক্টের নাম, টাকার পরিমাণ বা পেমেন্ট লিংকের নাম দিয়ে খুঁজে দেখুন।</string>
+
+    <!-- Dashboard Hero Recap & Tab Fix -->
+    <string name="dashboard_tab_recent">সাম্প্রতিক (%1$d)</string>
+    <string name="dashboard_last_month_recap">গত মাস: %1$s (%2$dটি যাচাইকৃত)</string>
+    <string name="dashboard_all_time_count_recap">মোট: %1$dটি যাচাইকৃত</string>
+    <string name="dashboard_view_analytics">অ্যানালিটিক্স</string>
+
+    <!-- Analytics & Multi-Month History -->
+    <string name="analytics_title">অ্যানালিটিক্স</string>
+    <string name="analytics_subtitle_tz">বাংলাদেশ সময় (UTC+6)</string>
+    <string name="analytics_period_this_month">এই মাস</string>
+    <string name="analytics_period_last_month">গত মাস</string>
+    <string name="analytics_period_30d">৩০ দিন</string>
+    <string name="analytics_period_90d">৯০ দিন</string>
+    <string name="analytics_period_all_time">সব সময়</string>
+    <string name="analytics_section_insights">বিশ্লেষণ</string>
+    <string name="analytics_section_monthly">মাসিক ও দৈনিক</string>
+    <string name="analytics_section_history">হিস্ট্রি</string>
+    <string name="analytics_verified_volume">যাচাইকৃত ভলিউম</string>
+    <string name="analytics_vs_prev_period">আগের তুলনায় %1$s</string>
+    <string name="analytics_all_time_total">সর্বমোট: %1$s (%2$dটি)</string>
+    <string name="analytics_last_month_label">গত মাস: %1$s (%2$dটি)</string>
+    <string name="analytics_kpi_daily_avg">দৈনিক গড়</string>
+    <string name="analytics_kpi_daily_avg_hint">%1$d দিন সক্রিয়</string>
+    <string name="analytics_kpi_daily_orders">গড় অর্ডার / দিন</string>
+    <string name="analytics_kpi_daily_payments_hint">%1$sটি পেমেন্ট/দিন</string>
+    <string name="analytics_kpi_avg_ticket">গড় অর্ডার মূল্য</string>
+    <string name="analytics_kpi_avg_ticket_hint">%1$dটি যাচাইকৃত</string>
+    <string name="analytics_kpi_auto_rate">অটো-যাচাই হার</string>
+    <string name="analytics_kpi_auto_manual_hint">%1$d অটো · %2$d ম্যানুয়াল</string>
+    <string name="analytics_story_title">সময়কালের সারসংক্ষেপ</string>
+    <string name="analytics_story_empty">এই সময়ে যাচাইকৃত লেনদেন হলে এখানে স্বয়ংক্রিয় বিশ্লেষণ দেখা যাবে।</string>
+    <string name="analytics_story_best_day">সেরা দিন: %1$s — %2$s (%3$dটি যাচাইকৃত)</string>
+    <string name="analytics_story_peak_window">সবচেয়ে বেশি অর্ডারের সময়: %1$s (%2$dটি কার্যক্রম)</string>
+    <string name="analytics_story_busiest_day">সবচেয়ে ব্যস্ত বার: %1$s (%2$s)</string>
+    <string name="analytics_story_top_provider">শীর্ষ মাধ্যম: %1$s — %2$s%% শেয়ার (%3$s)</string>
+    <string name="analytics_story_top_project">শীর্ষ স্টোর: %1$s — %2$s%% শেয়ার (%3$s)</string>
+    <string name="analytics_story_new_month_recap">নতুন মাস শুরু হয়েছে। গত মাসে মোট %1$s (%2$dটি যাচাইকৃত) সম্পন্ন হয়েছে।</string>
+    <string name="analytics_peak_hours_title">সবচেয়ে বেশি অর্ডারের সময়</string>
+    <string name="analytics_peak_hours_subtitle">৩ ঘণ্টার ব্লক · বাংলাদেশ সময়</string>
+    <string name="analytics_peak_badge">পিক: %1$s</string>
+    <string name="analytics_weekday_title">বার অনুযায়ী কার্যক্রম</string>
+    <string name="analytics_providers_title">MFS মাধ্যম অনুযায়ী শেয়ার</string>
+    <string name="analytics_projects_title">স্টোর / প্রজেক্ট শেয়ার</string>
+    <string name="analytics_monthly_chart_title">১২ মাসের ইতিহাস</string>
+    <string name="analytics_monthly_chart_hint">দৈনিক ও বিস্তারিত হিস্ট্রি দেখতে যেকোনো মাসে ট্যাপ করুন</string>
+    <string name="analytics_daily_chart_title">দৈনিক হিসাব</string>
+    <string name="analytics_daily_meta">%1$dটি যাচাইকৃত · %2$dটি অর্ডার</string>
+    <string name="analytics_daily_unclaimed">%1$dটি অমীমাংসিত</string>
+    <string name="analytics_monthly_meta">%1$dটি যাচাইকৃত · %2$dটি অর্ডার · গড় %3$s/দিন</string>
+    <string name="analytics_history_source_payments">পেমেন্ট</string>
+    <string name="analytics_history_source_sms">SMS লেজার</string>
+    <string name="analytics_history_search_hint">TrxID, গ্রাহক, ফোন বা অর্ডার খুঁজুন…</string>
+    <string name="analytics_history_summary">%1$dটি রেকর্ড · যাচাইকৃত %2$s (%3$dটি)</string>
+    <string name="analytics_history_empty">নির্বাচিত সময় ও ফিল্টারে কোনো রেকর্ড পাওয়া যায়নি।</string>
+    <string name="analytics_history_load_more">আরও দেখুন (%1$d / %2$d)</string>
+    <string name="analytics_filter_manual_review">রিভিউ</string>
+    <string name="analytics_filter_rejected">প্রত্যাখ্যাত</string>
+    <string name="analytics_detail_copy_trx">TrxID কপি করুন</string>
+    <string name="analytics_detail_copied">TrxID কপি হয়েছে</string>
+    <string name="analytics_detail_raw_sms">মূল SMS</string>
+    <string name="analytics_detail_sender">প্রেরক</string>
+    <string name="analytics_detail_receiver">রিসিভার সিম</string>
+    <string name="analytics_detail_reference">রেফারেন্স</string>
+    <string name="analytics_detail_resolution">সমাধান মাধ্যম</string>
+    <string name="analytics_detail_verified_at">যাচাইয়ের সময়</string>
+    <string name="analytics_error_title">অ্যানালিটিক্স লোড করা যায়নি</string>
+    <string name="analytics_retry">আবার চেষ্টা করুন</string>
 </resources>

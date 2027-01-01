@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -702,13 +703,22 @@ private fun SearchPaymentCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ProjectTagChip(projectName = projectLabel)
-                    MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                    ProjectTagChip(
+                        projectName = projectLabel,
+                        modifier = Modifier.widthIn(max = 112.dp)
+                    )
+                    MediumTagChip(
+                        label = mediumLabel,
+                        icon = mediumIcon,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                 }
                 Spacer(modifier = Modifier.size(8.dp))
                 StatusPill(label = statusLabel, foreground = statusFg, background = statusBg)

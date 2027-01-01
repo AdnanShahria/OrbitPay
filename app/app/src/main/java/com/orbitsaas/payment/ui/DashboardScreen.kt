@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -149,6 +150,7 @@ fun DashboardScreen(
     onRefreshIntents: () -> Unit = {},
     onClearFocusedIntent: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     onSwitchMerchantClick: () -> Unit = {}
 ) {
@@ -422,8 +424,12 @@ fun DashboardScreen(
                     totalVolume = state.totalVerifiedVolume,
                     verifiedCount = state.verifiedCount,
                     unclaimedCount = state.unclaimedCount,
+                    lastMonthVerifiedVolume = state.lastMonthVerifiedVolume,
+                    lastMonthVerifiedCount = state.lastMonthVerifiedCount,
+                    allTimeVerifiedCount = state.allTimeVerifiedCount,
                     wallets = state.wallets,
-                    totalDeviceCount = state.totalDeviceCount
+                    totalDeviceCount = state.totalDeviceCount,
+                    onOpenAnalytics = onOpenAnalytics
                 )
             }
 
@@ -775,8 +781,12 @@ private fun HeroSummaryAndSimRotationCard(
     totalVolume: Double,
     verifiedCount: Int,
     unclaimedCount: Int,
+    lastMonthVerifiedVolume: Double = 0.0,
+    lastMonthVerifiedCount: Int = 0,
+    allTimeVerifiedCount: Int = 0,
     wallets: List<WalletRotationDto>,
-    totalDeviceCount: Int
+    totalDeviceCount: Int,
+    onOpenAnalytics: () -> Unit = {}
 ) {
     val cardShape = RoundedCornerShape(16.dp)
     val activeWallets = remember(wallets) {
@@ -793,9 +803,12 @@ private fun HeroSummaryAndSimRotationCard(
         shape = cardShape
     ) {
         Column {
-            // Top Hero Section: Verified this month
+            // Top Hero Section: Verified this month (tap to view Analytics & History)
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenAnalytics)
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -841,6 +854,56 @@ private fun HeroSummaryAndSimRotationCard(
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (lastMonthVerifiedVolume > 0.0 || allTimeVerifiedCount > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (lastMonthVerifiedVolume > 0.0) {
+                                stringResource(
+                                    R.string.dashboard_last_month_recap,
+                                    formatCleanBdt(lastMonthVerifiedVolume),
+                                    lastMonthVerifiedCount
+                                )
+                            } else {
+                                stringResource(R.string.dashboard_all_time_count_recap, allTimeVerifiedCount)
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dashboard_view_analytics),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1075,7 +1138,7 @@ fun FeedSegmentedToggle(
         ) {
             val displayOrderCount = if (pendingOrderCount > 0) pendingOrderCount else ordersCount
             val tabs = listOf(
-                stringResource(R.string.dashboard_tab_pending, intentsCount),
+                stringResource(R.string.dashboard_tab_recent, intentsCount),
                 stringResource(R.string.dashboard_tab_orders_clean, displayOrderCount),
                 stringResource(R.string.dashboard_tab_sms_clean, transactionsCount)
             )
@@ -1212,15 +1275,22 @@ private fun CompactPaymentIntentRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FlowRow(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ProjectTagChip(projectName = displayApp)
-                    MediumTagChip(label = mediumLabel, icon = mediumIcon)
+                    ProjectTagChip(
+                        projectName = displayApp,
+                        modifier = Modifier.widthIn(max = 112.dp)
+                    )
+                    MediumTagChip(
+                        label = mediumLabel,
+                        icon = mediumIcon,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                 }
                 TriggerTimeBadge(epochMs = triggerEpochMs)
             }
@@ -1357,19 +1427,23 @@ private fun CompactOrderRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FlowRow(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(end = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         order.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                            ProjectTagChip(projectName = proj)
+                            ProjectTagChip(
+                                projectName = proj,
+                                modifier = Modifier.widthIn(max = 112.dp)
+                            )
                         }
                         MediumTagChip(
                             label = stringResource(if (isLink) R.string.medium_payment_link else R.string.medium_storefront_checkout),
-                            icon = if (isLink) Icons.Default.Link else Icons.Default.LocalShipping
+                            icon = if (isLink) Icons.Default.Link else Icons.Default.LocalShipping,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
                     TriggerTimeBadge(epochMs = triggerEpochMs)
@@ -2212,7 +2286,7 @@ fun EmptyStateCard() {
     }
 }
 
-private fun formatCleanBdt(amount: Double): String {
+internal fun formatCleanBdt(amount: Double): String {
     val hasFraction = abs(amount - amount.toLong().toDouble()) >= 0.005
     val formatter = NumberFormat.getNumberInstance(Locale.US).apply {
         minimumFractionDigits = if (hasFraction) 2 else 0

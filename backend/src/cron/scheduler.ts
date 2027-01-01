@@ -26,6 +26,7 @@ import {
   sendDynamicPushToMerchantDevices,
   sendTelegramOfficeAlert,
 } from '../features/webhooks/webhook.dispatcher';
+import { getBdMonthBounds } from '../shared/time-bd';
 import type { Env } from '../shared/types';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -454,14 +455,15 @@ export async function runHourlyCleanupIfDue(
 }
 
 /**
- * Resets merchant wallet monthly volume quotas exactly once per UTC month using an atomic
+ * Resets merchant wallet monthly volume quotas exactly once per Asia/Dhaka (UTC+6) month using an atomic
  * `INSERT OR IGNORE` lock on `cron:monthly_wallet_reset:YYYY-MM` in `routerKvStore`.
  */
 export async function runMonthlyWalletResetIfDue(
   db: AppDb,
   scheduledAt: Date
 ): Promise<{ ran: boolean; reason?: 'already_ran'; bucketKey: string }> {
-  const bucketKey = `cron:monthly_wallet_reset:${scheduledAt.toISOString().slice(0, 7)}`;
+  const bdMonthKey = getBdMonthBounds(scheduledAt).yearMonth;
+  const bucketKey = `cron:monthly_wallet_reset:${bdMonthKey}`;
   const acquired = await acquireCronBucketLock(db, bucketKey, scheduledAt, SIXTY_DAYS_MS);
   if (!acquired) {
     return { ran: false, reason: 'already_ran', bucketKey };

@@ -49,6 +49,12 @@ interface SmsDao {
         verifiedAt: Long = System.currentTimeMillis()
     ): Int
 
+    @Query("UPDATE local_sms SET status = 'VERIFIED', syncedAt = :verifiedAt WHERE trxId IN (:trxIds) AND status != 'VERIFIED'")
+    suspend fun markVerifiedTrxIds(
+        trxIds: List<String>,
+        verifiedAt: Long = System.currentTimeMillis()
+    ): Int
+
     @Query("SELECT * FROM local_sms ORDER BY receivedAt DESC LIMIT :limit")
     fun getRecentTransactions(limit: Int = 50): Flow<List<SmsEntity>>
 
@@ -108,6 +114,16 @@ interface SmsDao {
             (SELECT COUNT(*) FROM local_sms WHERE status = 'PENDING_UPLOAD') AS pendingCount
     """)
     fun getStatsSummaryFlow(): Flow<LocalStats>
+
+    @Transaction
+    @Query("""
+        SELECT 
+            (SELECT COALESCE(SUM(amount), 0.0) FROM local_sms WHERE status = 'VERIFIED' AND receivedAt >= :sinceEpochMs) AS totalVerifiedVolume,
+            (SELECT COUNT(*) FROM local_sms WHERE status = 'VERIFIED' AND receivedAt >= :sinceEpochMs) AS verifiedCount,
+            (SELECT COUNT(*) FROM local_sms WHERE status = 'UPLOADED' AND receivedAt >= :sinceEpochMs) AS unclaimedCount,
+            (SELECT COUNT(*) FROM local_sms WHERE status = 'PENDING_UPLOAD') AS pendingCount
+    """)
+    fun getMonthlyStatsSummaryFlow(sinceEpochMs: Long): Flow<LocalStats>
 
     @Query("DELETE FROM local_sms WHERE receivedAt < :beforeTimestamp AND status = 'VERIFIED'")
     suspend fun pruneOldVerified(beforeTimestamp: Long): Int
